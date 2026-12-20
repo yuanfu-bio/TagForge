@@ -229,7 +229,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertFalse((self.config.output_dir / "00_summary.xlsx").exists())
         self.assertFalse((directory / "00_summary.xlsx").exists())
         self.assertFalse((directory / "01_FB_not_in_anno.xlsx").exists())
-        counts = workbook_tables(directory / "TagForge_batch_report.xlsx")["Counts_raw"]
+        counts = workbook_tables(directory / "TagForge_batch_report.xlsx")["Full-depth molecule counts"]
         self.assertEqual(counts[1][0], "example")
         self.assertEqual(sum(int(value) for value in counts[1][1:]), 6)
         invalidate(self.config, "example", "correct")
@@ -250,9 +250,9 @@ class WorkflowTests(unittest.TestCase):
         output, samples = write_summary(self.config)
         self.assertEqual(samples, ["full", "subset"])
         tables = workbook_tables(output)
-        self.assertEqual(list(tables), ["Summary", "Counts_raw", "Counts_final", "Downsample", "Warnings", "Results"])
-        full = tables["Counts_raw"]
-        selected = tables["Counts_final"]
+        self.assertEqual(list(tables), ["Summary", "Full-depth molecule counts", "Selected molecule counts", "Downsample", "Warnings", "Results"])
+        full = tables["Full-depth molecule counts"]
+        selected = tables["Selected molecule counts"]
         self.assertEqual(full[0], selected[0])
         self.assertEqual(full[1], selected[1])
         for row in full[1:]:
@@ -266,7 +266,7 @@ class WorkflowTests(unittest.TestCase):
         _, samples = write_summary(self.config)
         self.assertEqual(samples, ["full"])
         tables = workbook_tables(output)
-        self.assertEqual(tables["Counts_final"], tables["Counts_raw"])
+        self.assertEqual(tables["Selected molecule counts"], tables["Full-depth molecule counts"])
 
     def test_summary_command_updates_same_workbook_and_retires_duplicate_files(self):
         from tagforge.cli import main
@@ -283,9 +283,9 @@ class WorkflowTests(unittest.TestCase):
         self.assertFalse((directory / "00_summary.xlsx").exists())
         self.assertFalse((directory / "01_FB_not_in_anno.xlsx").exists())
         tables = workbook_tables(directory / "TagForge_batch_report.xlsx")
-        self.assertEqual(tables["Counts_final"], tables["Counts_raw"])
+        self.assertEqual(tables["Selected molecule counts"], tables["Full-depth molecule counts"])
         self.assertEqual(tables["Downsample"][1][1:3], ["not run", ""])
-        self.assertEqual(sum(int(value) for value in tables["Counts_raw"][1][1:]), 6)
+        self.assertEqual(sum(int(value) for value in tables["Full-depth molecule counts"][1][1:]), 6)
 
     def test_merged_warnings_keep_annotation_details_above_warning_threshold(self):
         from tagforge.reports import write_summary

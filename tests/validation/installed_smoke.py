@@ -56,7 +56,6 @@ def main():
         config["output"] = {"correction_trace": trace}
         config["downsample"]["enabled"] = downsample
         config["downsample"]["ratios"] = [0.5, 1]
-        config["downsample"]["repeats"] = 2
         if library == "pb-cb":
             config["barcode2"]["name"] = "CB"
             config["barcode2"]["sequence_only"] = True
