@@ -153,6 +153,11 @@ compare R2 with reverse-complemented R1 before clustering. Start with both
 `umi.paired_umi.consensus` and `umi.paired_umi.structure` set to `audit`.
 Both features default to off. Anchors must match the library design.
 
+With paired UMI checks enabled, [representative selection and confidence grades](docs/umi-confidence.zh-CN.md)
+record evidence for low-count directional merges. Set `umi.confidence.mode` to
+`audit` to inspect ties or `apply` to use the recommended representatives.
+The default is `off`. All grades are retained after rmMP.
+
 For PI-seq, the optional [UMI artifact review](docs/umi-artifacts.zh-CN.md)
 checks residual single-read insertions and deletions after directional
 clustering and before multi-PB filtering. Start with `umi.artifact_merge.mode: audit`

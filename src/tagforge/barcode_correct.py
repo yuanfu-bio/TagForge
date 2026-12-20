@@ -22,6 +22,7 @@ from .logging_utils import sample_logger
 from .layout import (BOUNDARY_FIELDS, boundary_metrics, boundary_segment,
                      check_boundary, relative_sequence)
 from .umi_artifacts import Evidence, EVIDENCE_FIELDS
+from .umi_confidence import SUPPORT_FIELDS, read_support
 from .paired_umi import (WINDOW_FIELDS, DETAIL_FIELDS, EVENT_FIELDS, PairEvents, check_pair,
                          paired_metrics)
 
@@ -417,6 +418,7 @@ def valid_fields(config: TagForgeConfig):
         f"{config.target_name('barcode2')}_sequence",
         f"{config.target_name('barcode2')}_name",
         config.target_name("umi"), "correction_summary",
+        *(SUPPORT_FIELDS if config.confidence.enabled else []),
     ]
 
 
@@ -570,12 +572,15 @@ def evaluate_extracted_read(row, config, correctors, annotation, counters, summa
             summary["failure_boundary_invalid"] += 1
             return None, trace_rows
         summary["combined_valid"] += 1
-        return {
+        result = {
             "read_id": row["read_id"], config.target_name("barcode1"): values["barcode1"],
             f"{config.target_name('barcode2')}_sequence": values["barcode2"],
             f"{config.target_name('barcode2')}_name": fb_name,
             config.target_name("umi"): umi, "correction_summary": "valid",
-        }, trace_rows
+        }
+        if config.confidence.enabled:
+            result.update(read_support(config.confidence, row, fb, values["barcode2"], boundary, decision))
+        return result, trace_rows
     return None, trace_rows
 
 

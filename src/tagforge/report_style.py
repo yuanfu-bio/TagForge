@@ -25,6 +25,28 @@ def artifact_panel(metrics):
     )
 
 
+def confidence_panel(metrics):
+    if not metrics:
+        return ""
+    total = int(metrics["retained_molecules"])
+    rows = []
+    for grade, label in (("A", "Repeated paired agreement"), ("B", "Concordant evidence"),
+                         ("C", "Limited evidence or indirect merge"), ("D", "Review needed")):
+        n = int(metrics["grade_" + grade])
+        percent = f"{n/total:.2%}" if total else "—"
+        rows.append(f"<tr><td>{grade}</td><td>{label}</td><td>{n:,}</td><td>{percent}</td></tr>")
+    return (
+        '<section class="panel"><h2>Molecule confidence</h2>'
+        f'<p>Mode <code>{escape(metrics["mode"])}</code> · '
+        f'{int(metrics["retained_changed"]):,} representatives changed · '
+        f'{int(metrics["retained_ambiguous"]):,} unresolved ties</p>'
+        '<p class="sub">All grades are retained after rmMP. Sequence evidence and ambiguous '
+        'molecule assignments are recorded separately.</p>'
+        '<table><tr><th>Grade</th><th>Evidence</th><th>Molecules</th><th>Share</th></tr>'
+        + "".join(rows) + "</table></section>"
+    )
+
+
 def paired_panel(metrics):
     if not metrics:
         return ""

@@ -90,6 +90,10 @@ def molecule_fields(config: TagForgeConfig):
     ]
 
 
+def _cluster_fields(config):
+    return molecule_fields(config) + (["_umi_members"] if config.confidence.enabled else [])
+
+
 def _group_batches(
     cursor: Iterable[tuple], batch_umis: int, component_max_distance: int | None = None,
     *, max_group_umis: int | None = None, max_component_umis: int | None = None,
@@ -156,7 +160,7 @@ def _group_batches(
         yield batch
 
 
-def _dedup_batch(batch: list, method: str, max_distance: int):
+def _dedup_batch(batch: list, method: str, max_distance: int, track=False):
     """Process a batch; connected components are never split to fit its target."""
     clusterer = _umi_clusterer(method)
     rows = []
@@ -168,15 +172,22 @@ def _dedup_batch(batch: list, method: str, max_distance: int):
             assignments = {next(iter(umi_counts)): next(iter(umi_counts))}
         else:
             assignments = _assign_umis(umi_counts, clusterer, max_distance)
+        # Carry only actual nontrivial membership through the private clustering stage.
+        members = defaultdict(list) if track and len(umi_counts) > 1 else None
         merged = defaultdict(lambda: [0, 0])
         for raw_umi, n in umi_counts.items():
             input_reads += n
             raw_umis += 1
             merged[assignments[raw_umi]][0] += n
             merged[assignments[raw_umi]][1] += 1
+            if members is not None:
+                members[assignments[raw_umi]].append(raw_umi)
         for corrected in sorted(merged):
             n, raw_count = merged[corrected]
-            rows.append((group_key[0], group_key[1], corrected, n, raw_count))
+            row = (group_key[0], group_key[1], corrected, n, raw_count)
+            if track:
+                row += (",".join(members[corrected]) if raw_count > 1 else "",)
+            rows.append(row)
     return rows, len(batch), input_reads, raw_umis
 
 
@@ -314,7 +325,7 @@ def _dedup_sample_external_sort(config: TagForgeConfig, sample_name: str):
     group_stats = {"peak_group_umis": 0, "peak_component_umis": 0}
     executor = None
     sort_dir = Path(tempfile.mkdtemp(prefix=".umi-sort.", dir=dirs["detail"]))
-    fields = molecule_fields(config)
+    fields = _cluster_fields(config)
     progress_throttle = ProgressThrottle()
 
     def progress(status: str):
@@ -362,13 +373,13 @@ def _dedup_sample_external_sort(config: TagForgeConfig, sample_name: str):
         if workers == 1:
             for group_batch in group_batches:
                 peak_batch_umis = max(peak_batch_umis, sum(len(group) for _, group in group_batch)); batches_submitted += 1
-                consume(_dedup_batch(group_batch, config.umi_method, config.umi_max_distance))
+                consume(_dedup_batch(group_batch, config.umi_method, config.umi_max_distance, config.confidence.enabled))
         else:
             pending = deque()
             with executor:
                 for group_batch in group_batches:
                     peak_batch_umis = max(peak_batch_umis, sum(len(group) for _, group in group_batch)); batches_submitted += 1
-                    pending.append(executor.submit(_dedup_batch, group_batch, config.umi_method, config.umi_max_distance))
+                    pending.append(executor.submit(_dedup_batch, group_batch, config.umi_method, config.umi_max_distance, config.confidence.enabled))
                     if len(pending) >= workers: consume(pending.popleft().result())
                 while pending: consume(pending.popleft().result())
         output_writer.close()
@@ -420,7 +431,7 @@ def _bucket_dedup_worker(task):
             max_component_umis=max_component_umis, stats=group_stats,
         ):
             peak_batch = max(peak_batch, sum(len(group) for _, group in batch))
-            batch_rows, batch_components, _reads, batch_raw = _dedup_batch(batch, method, max_distance)
+            batch_rows, batch_components, _reads, batch_raw = _dedup_batch(batch, method, max_distance, "_umi_members" in fields)
             rows.extend(batch_rows)
             components += batch_components
             raw_umis += batch_raw
@@ -453,7 +464,7 @@ def _dedup_sample_duckdb(config: TagForgeConfig, sample_name: str):
     workers = max(1, requested_workers)
     b1_col, b2_col, umi_col = (config.target_name("barcode1"),
         f"{config.target_name('barcode2')}_name", config.target_name("umi"))
-    fields = molecule_fields(config)
+    fields = _cluster_fields(config)
     scratch = Path(tempfile.mkdtemp(prefix=".umi-duckdb.", dir=dirs["detail"]))
     progress_throttle = ProgressThrottle()
     reads = total_raw_umis = total_groups = molecules = components = raw_umis_processed = 0
@@ -588,14 +599,21 @@ def dedup_sample(config: TagForgeConfig, sample_name: str):
     if config.pi_seq_enabled:
         dirs = sample_dirs(config.output_dir, sample_name)
         logger = sample_logger(sample_name, dirs["logs"] / f"{sample_name}.pipeline.log")
-        if config.artifact_merge.enabled:
-            stats = process_artifacts(config, sample_name, path, molecule_fields(config))
-            summary["artifact_merge"] = stats
-            summary["molecules"] = stats["molecules_after"]
-            summary["duplicates"] = stats["reads_after"] - stats["molecules_after"]
-            logger.info("umi_artifact_merge\tmode=%s\tcandidates=%s\tmerged=%s\trecovered_reads=%s",
-                        stats["mode"], stats["candidates"], stats["merged"], stats["recovered_reads"])
-        pi_stats = filter_pi_seq_molecules(config, sample_name, path)
+        with tempfile.TemporaryDirectory(dir=dirs["detail"], prefix=".assign-") as tmp:
+            if config.confidence.enabled:
+                from .umi_confidence import choose_representatives
+                choose_representatives(config, sample_name, path, molecule_fields(config), Path(tmp))
+            if config.artifact_merge.enabled:
+                stats = process_artifacts(config, sample_name, path, molecule_fields(config))
+                summary["artifact_merge"] = stats
+                summary["molecules"] = stats["molecules_after"]
+                summary["duplicates"] = stats["reads_after"] - stats["molecules_after"]
+                logger.info("umi_artifact_merge\tmode=%s\tcandidates=%s\tmerged=%s\trecovered_reads=%s",
+                            stats["mode"], stats["candidates"], stats["merged"], stats["recovered_reads"])
+            pi_stats = filter_pi_seq_molecules(config, sample_name, path)
+            if config.confidence.enabled:
+                from .umi_confidence import finalize_confidence
+                summary["confidence"] = finalize_confidence(config, sample_name, path, molecule_fields(config), Path(tmp))
         if config.paired_umi.enabled:
             from .paired_umi import write_molecule_qc
             write_molecule_qc(config, sample_name, dirs["detail"])
@@ -626,7 +644,7 @@ def _dedup_sample_sqlite(config, sample_name):
     barcode1_col = config.target_name("barcode1")
     barcode2_name_col = f"{config.target_name('barcode2')}_name"
     umi_col = config.target_name("umi")
-    fields = molecule_fields(config)
+    fields = _cluster_fields(config)
     reads = 0
     total_groups = 0
     total_raw_umis = 0
@@ -828,7 +846,7 @@ def _dedup_sample_sqlite(config, sample_name):
             for group_batch in group_batches:
                 peak_batch_umis = max(peak_batch_umis, sum(len(group) for _, group in group_batch))
                 batches_submitted += 1
-                consume(_dedup_batch(group_batch, config.umi_method, config.umi_max_distance))
+                consume(_dedup_batch(group_batch, config.umi_method, config.umi_max_distance, config.confidence.enabled))
         else:
             # At most one submitted batch per worker: enough to keep all
             # CPUs busy without an unbounded multiprocessing task queue.
@@ -838,7 +856,7 @@ def _dedup_sample_sqlite(config, sample_name):
                     batch_umi_count = sum(len(group) for _, group in group_batch)
                     peak_batch_umis = max(peak_batch_umis, batch_umi_count)
                     pending.append(executor.submit(
-                        _dedup_batch, group_batch, config.umi_method, config.umi_max_distance
+                        _dedup_batch, group_batch, config.umi_method, config.umi_max_distance, config.confidence.enabled
                     ))
                     batches_submitted += 1
                     if len(pending) >= workers:

@@ -132,6 +132,9 @@ def expected_outputs(config, sample, step):
         "report": [d["report"] / f"{sample}.report.xlsx", d["report"] / f"{sample}.report.html"]
                   + ([d["report"] / f"{sample}.dominance_qc.json"] if config.pb_cb_enabled else []),
     }[step]
+    if config.confidence.enabled and step == "dedup":
+        from .umi_confidence import OUTPUTS
+        outputs.extend(d["detail"] / f"{sample}.{name}" for name in OUTPUTS)
     if config.paired_umi.enabled and step == "dedup":
         outputs.append(d["detail"] / f"{sample}.umi_composition.tsv")
     if config.paired_umi.enabled and step == "correct":
@@ -183,6 +186,8 @@ def _stage_settings(config, step):
             for s in config.segments if s.target != "umi"], "sequence_only": config.barcode2_sequence_only,
             "annotation_columns": [config.fb_id_column, config.fb_sequence_column, config.fb_name_column],
             "allow_duplicate_names": config.allow_duplicate_names, "trace": config.trace_enabled}
+        if config.confidence.enabled:
+            settings["umi_support"] = {"version": 2, "high_q": config.confidence.high_q}
         if config.paired_umi.enabled:
             settings["paired_umi"] = asdict(config.paired_umi)
         if config.artifact_merge.enabled:
@@ -198,6 +203,7 @@ def _stage_settings(config, step):
     if step == "dedup":
         return {"names": names, "method": config.umi_method, "distance": config.umi_max_distance,
             **({"artifact_merge": asdict(config.artifact_merge)} if config.artifact_merge.enabled else {}),
+            **({"confidence": asdict(config.confidence), "assignment_schema": 2} if config.confidence.enabled else {}),
             **({"umi_composition": [[s.name, s.length] for s in config.segments if s.target == "umi"]}
                if config.paired_umi.enabled else {}),
             "max_group_umis": config.umi_max_group_umis, "max_component_umis": config.umi_max_component_umis,
@@ -503,7 +509,9 @@ def _obsolete_outputs(config, sample, step):
                     [] if config.artifact_merge.enabled else [f"02_corrected/{sample}.umi_evidence.parquet"]) + (
                     [f"02_corrected/{sample}.barcode_correction_trace.parquet"] if not config.trace_enabled else [])
     if step == "dedup":
-        return ([] if config.artifact_merge.enabled else [
+        from .umi_confidence import OUTPUTS
+        return ([] if config.confidence.enabled else [f"03_molecules/{sample}.{s}" for s in OUTPUTS]) + (
+            [] if config.artifact_merge.enabled else [
             f"03_molecules/{sample}.umi_artifacts.tsv.gz", f"03_molecules/{sample}.umi_artifacts.json"
         ]) + ([] if config.paired_umi.enabled else [f"03_molecules/{sample}.umi_composition.tsv"])
     if step == "matrix":

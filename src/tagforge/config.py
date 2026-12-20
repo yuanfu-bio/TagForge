@@ -64,6 +64,16 @@ class ArtifactMergeConfig:
 
 
 @dataclass(frozen=True)
+class ConfidenceConfig:
+    mode: str = "off"
+    high_q: int = 30
+
+    @property
+    def enabled(self):
+        return self.mode != "off"
+
+
+@dataclass(frozen=True)
 class PairedUMIConfig:
     consensus: str = "off"
     structure: str = "off"
@@ -161,6 +171,7 @@ class TagForgeConfig:
     raw: Dict[str, Any] = field(default_factory=dict)
     variable_barcodes: tuple[str, ...] = field(default=(), repr=False)
     variable_annotation: Optional[Dict[str, str]] = field(default=None, repr=False)
+    confidence: ConfidenceConfig = field(default_factory=ConfidenceConfig)
     paired_umi: PairedUMIConfig = field(default_factory=PairedUMIConfig)
     artifact_merge: ArtifactMergeConfig = field(default_factory=ArtifactMergeConfig)
 
@@ -234,7 +245,7 @@ def _validate_config_keys(raw):
     sections = {
         "project": {"name", "workdir", "output_dir"},
         "correction_barcode": _CORRECTION_KEYS,
-        "correction_umi": {"method", "correction_method", "max_distance", "artifact_merge", "paired_umi"},
+        "correction_umi": {"method", "correction_method", "max_distance", "artifact_merge", "paired_umi", "confidence"},
         "linker": {"max_mismatch", "strategy"},
         "downsample": {"enabled", "ratios", "random_seed"},
         "quick_test": {"enabled", "reads", "min_valid_rate", "max_n_base_rate"},
@@ -269,7 +280,7 @@ def _validate_config_keys(raw):
             if role == "barcode2":
                 allowed |= {"sequence_only", "annotation", "barcode2_annotation"}
             if role == "umi":
-                allowed |= {"method", "correction_method", "max_distance", "artifact_merge", "paired_umi"}
+                allowed |= {"method", "correction_method", "max_distance", "artifact_merge", "paired_umi", "confidence"}
             _known_keys(section, allowed, role)
             for key in ("annotation", "barcode2_annotation"):
                 if key in section:
@@ -279,6 +290,26 @@ def _validate_config_keys(raw):
         for key in ("annotation", "barcode2_annotation"):
             if key in group:
                 _known_keys(group[key], _ANNOTATION_KEYS, f"barcode[].{key}")
+
+
+def _confidence_config(raw):
+    sections = [raw.get(key) for key in ("umi", "correction_umi")]
+    entries = [s["confidence"] for s in sections if isinstance(s, dict) and "confidence" in s]
+    if not entries:
+        return ConfidenceConfig()
+    if len(entries) > 1:
+        raise ConfigError("Set confidence only once under umi or correction_umi")
+    options = entries[0]
+    _known_keys(options, {"mode", "high_q"}, "confidence")
+    mode = options.get("mode", "off")
+    if mode is False:
+        mode = "off"
+    if mode not in ("off", "audit", "apply"):
+        raise ConfigError("confidence.mode must be off, audit or apply")
+    q = _integer(options.get("high_q", 30), "confidence.high_q")
+    if not 1 <= q <= 93:
+        raise ConfigError("confidence.high_q must be between 1 and 93")
+    return ConfidenceConfig(mode, q)
 
 
 def _paired_umi_config(raw):
@@ -907,6 +938,7 @@ def load_config(config_path: str | Path, check_files: bool = True) -> TagForgeCo
         allow_duplicate_names=_as_bool(ann.get("allow_duplicate_names", False)),
         artifact_merge=_artifact_merge_config(raw),
         paired_umi=_paired_umi_config(raw),
+        confidence=_confidence_config(raw),
         umi_method=method, umi_max_distance=umi_max_distance,
         downsample_enabled=_as_bool(ds.get("enabled", True)), downsample_ratios=sorted(set(ratios)),
         downsample_seed=_integer(ds.get("random_seed", 12345), "downsample.random_seed"),
@@ -945,6 +977,9 @@ def load_config(config_path: str | Path, check_files: bool = True) -> TagForgeCo
     if any(s.method in {"variable", "relative"} for s in segments):
         from .layout import prepare_layout
         prepare_layout(config, check_files)
+    if config.confidence.enabled and (not config.pi_seq_enabled or config.umi_method != "directional"
+            or config.umi_max_distance != 1 or config.paired_umi.consensus == "off"):
+        raise ConfigError("confidence requires PI-seq, directional distance 1 and paired_umi.consensus audit or correct")
     if config.paired_umi.enabled:
         from .paired_umi import validate_layout as validate_pair
         validate_pair(config)

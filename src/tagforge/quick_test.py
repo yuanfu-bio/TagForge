@@ -81,6 +81,7 @@ def quick_test_sample(config: TagForgeConfig, sample_name: str, max_reads: int):
     read_qc = []
     barcode1_top, feature_top = Counter(), Counter()
     umi_groups = defaultdict(Counter)
+    support_by_group = defaultdict(lambda: defaultdict(list))
     segment_columns = {
         "barcode1": config.segment_column("barcode1"),
         "barcode2": config.segment_column("barcode2"),
@@ -186,6 +187,9 @@ def quick_test_sample(config: TagForgeConfig, sample_name: str, max_reads: int):
                 barcode1_top[barcode1] += 1
                 feature_top[feature] += 1
                 umi_groups[(barcode1, feature)][umi] += 1
+                if config.confidence.enabled:
+                    support_by_group[(barcode1, feature)][umi].append((
+                        valid_row["umi_source"], valid_row["umi_structure"], valid_row["umi_qmask"]))
     finally:
         if executor is not None:
             executor.shutdown(wait=True, cancel_futures=True)
@@ -196,6 +200,9 @@ def quick_test_sample(config: TagForgeConfig, sample_name: str, max_reads: int):
     preview = []
     for (pb, feature), counts in umi_groups.items():
         assignments = deduplicate_umis(dict(counts), config.umi_method, config.umi_max_distance)
+        if config.confidence.enabled:
+            from .umi_confidence import preview_representatives
+            preview_representatives(config, assignments, support_by_group[(pb, feature)])
         molecules += len(set(assignments.values()))
         if evidence is not None:
             support = Counter()

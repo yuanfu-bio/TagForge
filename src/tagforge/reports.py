@@ -19,6 +19,7 @@ from .checkpoint import stage_current
 from .selected import selected_summary_path, selection_point
 from .report_style import REPORT_CSS, DARK_CSS, SCROLLBAR_CSS, SCROLLBAR_JS, THEME_JS, boundary_panel, artifact_panel, paired_panel
 from .downsample import SAMPLING_NOTE
+from .report_style import confidence_panel
 
 
 def primary_result(config, sample):
@@ -579,6 +580,12 @@ def report_sample(config: TagForgeConfig, sample_name: str):
         sheets.append(("Paired UMI", [["Metric", "Value"]] + [[k, v] for k, v in paired.items()]))
     if boundary:
         sheets.append(("FB and linker", [["Metric", "Value"]] + [[k, v] for k, v in boundary.items()]))
+    confidence = {}
+    if config.confidence.enabled:
+        path = dirs["detail"] / f"{sample_name}.molecule_confidence_qc.tsv"
+        confidence = {r["metric"]: r["value"] for r in open_tsv(path)}
+        sheets.append(("Molecule confidence", [["Metric", "Value"]] + [
+            [k, v if k == "mode" else int(v)] for k, v in confidence.items()]))
     artifacts = {}
     if config.artifact_merge.enabled:
         artifacts = json.loads((dirs["detail"] / f"{sample_name}.umi_artifacts.json").read_text())
@@ -663,6 +670,7 @@ def report_sample(config: TagForgeConfig, sample_name: str):
 {boundary_panel(boundary)}
 {paired_panel(paired)}
 {artifact_panel(artifacts)}
+{confidence_panel(confidence)}
 {_pi_seq_matrix_section(pi_seq_pb_records, pi_qc, config.pi_seq_dominance_threshold) if config.pi_seq_enabled else ""}
 <script>const featureData={{names:{json.dumps([name for name, _ in top_features])},counts:{json.dumps([count for _, count in top_features])}}};const featurePlot=document.getElementById('features');Plotly.newPlot(featurePlot,[{{type:'bar',orientation:'h',x:featureData.counts,y:featureData.names,marker:{{color:'#0f766e'}},hovertemplate:'%{{y}}<br>%{{x:,}} molecules<extra></extra>'}}],{{autosize:true,yaxis:{{autorange:'reversed',automargin:true}},margin:{{l:60,r:30,t:16,b:50}},paper_bgcolor:'#ffffff',plot_bgcolor:'#ffffff',font:{{family:'Arial',color:'#172033'}}}},{{responsive:true}});function toggleTheme(button){{const dark=document.body.classList.toggle('dark');button.textContent=dark?'☀':'☾';button.setAttribute('aria-label',dark?'Switch to light theme':'Switch to dark theme');button.title=button.getAttribute('aria-label');const grid=dark?'#24344d':'#e2e8f0';const surface=dark?'#0f1d30':'#ffffff';const font=dark?'#cbd5e1':'#172033';Plotly.relayout('sat',{{'paper_bgcolor':surface,'plot_bgcolor':surface,'font.color':font,'font.family':'Arial','xaxis.gridcolor':grid,'yaxis.gridcolor':grid,'yaxis2.gridcolor':grid,'yaxis3.gridcolor':grid}});Plotly.relayout('features',{{'paper_bgcolor':surface,'plot_bgcolor':surface,'font.color':font,'font.family':'Arial'}});if(document.getElementById('pi-molecules')){{const piTheme={{'paper_bgcolor':surface,'plot_bgcolor':surface,'font.color':font,'font.family':'Arial','xaxis.gridcolor':grid,'yaxis.gridcolor':grid}};Plotly.relayout('pi-molecules',piTheme);Plotly.relayout('pi-proteins',piTheme);Plotly.relayout('pi-distribution',{{...piTheme,'xaxis.gridcolor':grid,'yaxis.gridcolor':grid}});}}}}document.querySelector('.theme').onclick=function(){{toggleTheme(this)}};{_downsample_plot_js(ratios, saturation, non_singleton, umi_types, singletons)}</script></main></body></html>'''
     with atomic_text(report_html) as handle: handle.write(page)
