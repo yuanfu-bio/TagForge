@@ -4,7 +4,7 @@
 
 ## 配置
 
-下例演示 8 + 10/12 + 8 文库。把 `paired_umi` 添加到已有的 `umi` 节，保留原有 `segments` 和纠错设置。也可以在 `correction_umi` 中配置一次。序列须按文库核对。
+符合[PI-seq 默认布局](piseq-layout.zh-CN.md)时自动执行纠错和结构过滤。下例把两项改为审查模式。把 `paired_umi` 添加到已有的 `umi` 节，保留原有 `segments` 和纠错设置。也可以在 `correction_umi` 中配置一次。序列须按文库核对。
 
 ```yaml
 umi:
@@ -21,10 +21,10 @@ umi:
 
 | 参数 | 可选值与含义 |
 |---|---|
-| `consensus` | `off` 默认关闭，`audit` 只报告，`correct` 执行双端纠错 |
-| `structure` | `off` 默认关闭，`audit` 只报告，`filter` 排除双端确认的提前固定序列 |
-| `r1_anchor` | R1 反向互补后紧邻 UMI1 上游的序列，至少 8 nt 大写 ACGT。两项任一开启时必填 |
-| `extended_linker` | UMI2 后的长固定序列，至少 16 nt 大写 ACGT，开头与 FB 配置的 `downstream_linker` 相同。开启结构检查时必填 |
+| `consensus` | `correct` 默认执行双端纠错，`audit` 只报告，`off` 关闭 |
+| `structure` | `filter` 默认排除双端确认的提前固定序列，`audit` 只报告，`off` 关闭 |
+| `r1_anchor` | R1 反向互补后紧邻 UMI1 上游的序列，至少 8 nt 大写 ACGT。默认 `GAGAATTCCA`，按实际文库调整 |
+| `extended_linker` | UMI2 后的长固定序列，至少 16 nt 大写 ACGT，开头与 FB 配置的 `downstream_linker` 相同。标准模板采用 `GAAGTCACCCATATAAGAAA`，自定义 linker 时按实际设计填写 |
 | `min_r1_q`、`max_r2_q` | Phred+33，阈值包含端点。要求 0 ≤ max_r2_q < min_r1_q ≤ 93 |
 | `max_differences` | 允许双端 UMI 的不同碱基总数上限，默认 3 |
 | `min_loss` | 相对实测 FB 末端加 UMI2 设计长度，长固定序列至少提前多少位，默认 4，最低 2 |

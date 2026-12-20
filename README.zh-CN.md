@@ -76,6 +76,19 @@ tagforge run --config tagforge-demo/00_config/config.yaml
 
 HTML 报告通过 CDN 加载 Plotly 以显示交互图表；Excel 工作簿可用于离线查看。
 
+## PI-seq 快速开始
+
+用[一张 CSV 或 TSV](docs/piseq-layout.zh-CN.md)按测序顺序写文库结构。每个 linker 只填一次，PB 起点自动计算。全长 FB 白名单可混合 10 nt 和 12 nt。先生成模板，核对固定序列和白名单路径，再运行预览、校验及分析。
+
+```bash
+tagforge init-config --out 00_config/library.tsv
+tagforge show-layout --config 00_config/library.tsv
+tagforge validate-config --config 00_config/library.tsv
+tagforge run --config 00_config/library.tsv --threads 4
+```
+
+直接传表时使用 `00_config/FB_info.tsv`、`01_raw/样本名/` 和 `02_output/`。非标准路径可以由[短 YAML](configs/PI-seq.yaml)引用[同一结构表](configs/PI-seq.csv)。原有固定坐标等不兼容布局保留显式配置并提示。
+
 ## 分析自己的数据
 
 可以从生成的示例项目开始，根据文库结构修改 `00_config/config.yaml`、条码白名单和特征注释。典型项目结构如下：
@@ -114,11 +127,7 @@ Linker 支持 Cutadapt 的 IUPAC 通配符，例如 `N` 匹配任意碱基，通
 
 同一样本含多种长度的 FB 时，可用全长白名单和 `method: variable` 识别 FB，再用 `method: relative` 按匹配边界提取两段 UMI。参见[混合长度 FB 和相对 UMI 配置](docs/mixed-fb.zh-CN.md)。
 
-双端有重叠的 PI-seq 文库可在去重前开启[双端 UMI 纠错和固定序列侵入检查](docs/paired-umi.zh-CN.md)。两项默认关闭。首次使用建议将 `umi.paired_umi` 下的 `consensus`、`structure` 都设为 `audit`，按实际文库填写锚点。
-
-双端检查开启后，可用 [directional 代表 UMI 选择和分子可信度分级](docs/umi-confidence.zh-CN.md)复核低丰度合并。将 `umi.confidence.mode` 设为 `audit` 查看建议，设为 `apply` 使用推荐代表。默认关闭，启用后保留所有通过 rmMP 的分子。
-
-PI-seq 可在 directional 去重后、rmMP 前[审查和合并单 read UMI 假分子](docs/umi-artifacts.zh-CN.md)。默认关闭，使用 `umi.artifact_merge.mode: audit` 可保留原计数并查看逐条决定。启用双端一致性检查后，设 `min_parent_reads: 1` 即可审查两段 UMI 各自的 1 bp 插入和缺失，允许有双端证据的 1∶1 归并。设 `artifact_merge.mode` 为 `conservative` 执行归并。短 UMI1 仅用于找回已有分子的支持。
+适配的 PI-seq 文库默认运行[双端检查](docs/paired-umi.zh-CN.md)、[代表 UMI 选择和可信度分级](docs/umi-confidence.zh-CN.md)与[四类 1 bp indel 归并](docs/umi-artifacts.zh-CN.md)。允许有双端证据的 1∶1 归并。rmMP 要求优势 PB 的 reads 占比严格超过 80%，保留 A 到 D 全部等级。原来显式指定的模式和阈值继续生效。设置 `pi_seq.optimized: false` 可恢复仅按显式设置启用各项的行为。
 
 完整配置可参考[配置模板](configs/config.example.yaml)。验证配置后，运行所有已发现的样本：
 

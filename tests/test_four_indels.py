@@ -22,7 +22,8 @@ class FourIndelTests(unittest.TestCase):
     process = artifacts.ArtifactTests.process
 
     def config(self, mode="conservative", confidence=True, consensus="correct"):
-        layout = CONFIG.replace("umi:\n", "umi:\n  confidence:\n    mode: apply\n") if confidence else CONFIG
+        mode_conf = "apply" if confidence else "off"
+        layout = CONFIG.replace("umi:\n", f"umi:\n  confidence:\n    mode: {mode_conf}\n")
         return paired.PairedTests.config(self, consensus=consensus, artifact=mode, layout=layout)
 
     def test_mixed_fb_four_singletons_share_one_snapshot(self):

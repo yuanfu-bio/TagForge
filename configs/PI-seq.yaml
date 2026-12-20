@@ -1,0 +1,10 @@
+library:
+  type: PI-seq
+  layout: "PI-seq.csv"
+samples:
+  auto:
+    raw_dir: 01_raw
+barcode2_annotation:
+  fb_info: FB_info.tsv
+project:
+  output_dir: 02_output

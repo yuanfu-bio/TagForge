@@ -95,6 +95,28 @@ Open these files to explore the results:
 HTML reports use Plotly from a CDN for interactive charts; Excel workbooks are
 available for offline review.
 
+## PI-seq quick start
+
+Use a CSV or TSV sheet in read order. Generate the template, edit the whitelist
+paths and motifs, then preview, validate and run.
+
+```bash
+tagforge init-config --out 00_config/library.tsv
+tagforge show-layout --config 00_config/library.tsv
+tagforge validate-config --config 00_config/library.tsv
+tagforge run --config 00_config/library.tsv --threads 4
+```
+
+The [table](configs/PI-seq.csv) uses `read,segment,length,sequence,whitelist`.
+R1 positions follow row order. Each R1 linker appears once. R2 follows
+UMI1, full-length FB, UMI2, linker and extension. The anchor is in reverse
+complemented R1. Relative whitelist paths start at the sheet's directory.
+A standalone sheet in `00_config` uses `00_config/FB_info.tsv`,
+`01_raw/{sample}/{sample}_raw_{1,2}.fq.gz` and `02_output/`.
+For custom locations, set `library.layout` relative to the
+[project YAML](configs/PI-seq.yaml). Existing incompatible fixed layouts retain
+explicit settings with a warning. See the [PI-seq guide](docs/piseq-layout.zh-CN.md).
+
 ## Analyze your data
 
 Use the generated example as a starting project. Update
@@ -148,23 +170,12 @@ refer to the matched `FB.start` or `FB.end` on the same read. See the
 [8 + variable FB + 8 example](docs/mixed-fb.zh-CN.md) for the whitelist,
 panel and downstream linker settings.
 
-For PI-seq with overlapping mates, [paired UMI checks](docs/paired-umi.zh-CN.md)
-compare R2 with reverse-complemented R1 before clustering. Start with both
-`umi.paired_umi.consensus` and `umi.paired_umi.structure` set to `audit`.
-Both features default to off. Anchors must match the library design.
-
-With paired UMI checks enabled, [representative selection and confidence grades](docs/umi-confidence.zh-CN.md)
-record evidence for low-count directional merges. Set `umi.confidence.mode` to
-`audit` to inspect ties or `apply` to use the recommended representatives.
-The default is `off`. All grades are retained after rmMP.
-
-For PI-seq, the optional [UMI artifact review](docs/umi-artifacts.zh-CN.md)
-checks residual single-read insertions and deletions after directional
-clustering and before multi-PB filtering. Start with `umi.artifact_merge.mode: audit`
-to inspect decisions while preserving molecule counts. With paired consensus
-enabled, `min_parent_reads: 1` permits 1:1 assignments supported by both mates
-for a 1 bp insertion or deletion in either UMI. Set the artifact mode to
-`conservative` to apply them. Short UMI1 reads can only support existing molecules.
+Compatible PI-seq layouts default to [paired UMI correction and structure checks](docs/paired-umi.zh-CN.md),
+[representative selection and grading](docs/umi-confidence.zh-CN.md) and
+[1 bp indel assignment](docs/umi-artifacts.zh-CN.md) on either UMI. Paired evidence can resolve
+1:1 events. The default multi-PB rule requires a share strictly above 80%.
+All grades are retained. Explicit modes and thresholds still take precedence.
+Use `pi_seq.optimized: false` to enable modules only through explicit settings.
 
 See the [configuration template](configs/config.example.yaml) for a complete
 working example. Validate your configuration, then run all discovered samples:

@@ -1,6 +1,6 @@
 # PI-seq 单碱基插入、缺失造成的 UMI 假分子
 
-此功能默认关闭。首次使用建议先运行 `audit`，检查每个样本的候选与冲突，再决定是否在单独目录启用 `conservative`。它在 directional 去重后处理 UMI1 和 UMI2 各自的 1 bp 插入或缺失。双端证据可以在 1∶1 时确定归并方向。相同抗体上的多条真实 oligo 仍可能产生多个 UMI。
+符合[PI-seq 默认布局](piseq-layout.zh-CN.md)时自动采用 `conservative`。下例改成 `audit` 以便只审查 indel 候选。它在 directional 去重后处理 UMI1 和 UMI2 各自的 1 bp 插入或缺失。双端证据可以在 1∶1 时确定归并方向。相同抗体上的多条真实 oligo 仍可能产生多个 UMI。
 
 ## 配置
 
@@ -27,9 +27,9 @@ umi:
 
 | mode | 对分子表的影响 |
 |---|---|
-| `off` | 默认。沿用原 directional 和 rmMP，不保存额外证据表 |
+| `off` | 沿用原 directional 和 rmMP，不保存额外证据表 |
 | `audit` | 记录每笔候选、可合并或可恢复的数量和未执行原因，保留原计数 |
-| `conservative` | 合并通过全部条件的候选，并将新读数送入 rmMP |
+| `conservative` | 默认。合并通过全部条件的候选，并将新读数送入 rmMP |
 
 示例中的 `r1_anchor` 来自本例文库，应按实际设计设置。若已有 [paired_umi](paired-umi.zh-CN.md) 配置，保留原有参数，避免重复定义。
 

@@ -40,6 +40,14 @@ def main():
         assert result.returncode == expected, result.stdout
         return result
     run(["--version"])
+    previews = []
+    for suffix in ("csv", "tsv"):
+        sheet = root / f"library.{suffix}"
+        if not args.resume or not sheet.is_file():
+            run(["init-config", "--out", sheet])
+        previews.append(run(["show-layout", "--config", sheet]).stdout)
+    assert previews[0] == previews[1]
+    assert "PB1[4:12]" in previews[0] and "UMI1(8) + FB(auto) + UMI2(8)" in previews[0]
     demo = root / "demo"
     if not args.resume:
         run(["init-example", "--out", demo])
@@ -106,7 +114,7 @@ def main():
         cases.append({"case": case, "samples": samples, "valid_reads_per_sample": 9, "molecules_per_sample": 6, "result": "OK"})
     versions = {name: importlib.metadata.version(name) for name in ("tagforge", "cutadapt", "umi-tools", "duckdb", "pyarrow", "numpy", "pandas", "PyYAML")}
     summary = {"python": sys.version, "package_path": str(package_path), "versions": versions, "cases": cases,
-               "commands": len(commands), "result": "OK", "scope": "Installed wheel CLI, all library types, multi-sample, flags, exports and Slurm syntax"}
+               "commands": len(commands), "result": "OK", "scope": "Installed wheel CLI, PI-seq CSV/TSV templates, all library types, multi-sample, flags, exports and Slurm syntax"}
     (root / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     print(json.dumps(summary), flush=True)
 

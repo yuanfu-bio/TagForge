@@ -48,7 +48,8 @@ class ArtifactTests(unittest.TestCase):
         text = CONFIG.replace("umi:\n", f"umi:\n  artifact_merge:\n    mode: {mode}\n"
                               f"    recover_filtered: {str(recover).lower()}\n{extra}")
         text = text.replace(LINK, LINK + "\n      linker_policy: " + policy)
-        text += "library:\n  type: PI-seq\n"
+        # Isolate the original three-event rules with no paired consensus.
+        text += "library:\n  type: PI-seq\npi_seq:\n  optimized: false\n"
         path = self.root / "config.yaml"
         path.write_text(text)
         cfg = load_config(path)

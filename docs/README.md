@@ -13,6 +13,7 @@
 - [RELEASE_READINESS](RELEASE_READINESS.md)：发布验收清单。
 - [示例教程](tutorial.md)与[PI-seq fixture 说明](pi_seq_dev.md)。
 - [最终验收记录](../tests/validation/release.json)与[完整结果索引](validation.md)。
+- [PI-seq 结构表与默认流程](piseq-layout.zh-CN.md)。
 
 ## 历史版本与设计
 

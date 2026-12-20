@@ -174,6 +174,8 @@ class TagForgeConfig:
     confidence: ConfidenceConfig = field(default_factory=ConfidenceConfig)
     paired_umi: PairedUMIConfig = field(default_factory=PairedUMIConfig)
     artifact_merge: ArtifactMergeConfig = field(default_factory=ArtifactMergeConfig)
+    layout_path: Optional[Path] = None
+    pi_seq_defaults: str = "off"
 
     def sample(self, name: str) -> SampleConfig:
         for sample in self.samples:
@@ -254,8 +256,8 @@ def _validate_config_keys(raw):
                         "umi_max_group_umis", "umi_max_component_umis",
                         "umi_sqlite_cache_mb", "chunk_size", "extraction_preview_reads", "compression_level", "parquet_compression", "matrix_memory_mb"},
         "resume": {"enabled", "overwrite", "input_fingerprint"},
-        "output": {"correction_trace", "quick_test_read_details"}, "library": {"type"},
-        "pi_seq": {"dominance_threshold"},
+        "output": {"correction_trace", "quick_test_read_details"}, "library": {"type", "layout"},
+        "pi_seq": {"dominance_threshold", "optimized"},
         "pb_cb": {"dominance_threshold", "observed_correction", "min_parent_reads", "parent_child_ratio"},
         "barcode2_annotation": _ANNOTATION_KEYS,
     }
@@ -649,8 +651,13 @@ def load_config(config_path: str | Path, check_files: bool = True) -> TagForgeCo
     path = Path(config_path).expanduser().resolve()
     if not path.is_file():
         raise ConfigError(f"Configuration file does not exist: {path}")
-    raw = _read_yaml(path)
+    from .piseq_layout import TABLE_SUFFIXES, apply_defaults, expand_layout, table_project
+    if path.suffix.lower() in TABLE_SUFFIXES:
+        raw = table_project(path)
+    else:
+        raw = _read_yaml(path)
     _validate_config_keys(raw)
+    layout_path = expand_layout(raw, path)
     project = raw.get("project") or {}
     workdir = _resolve(path.parent, project.get("workdir", path.parent))
     output_dir = _resolve(workdir, project.get("output_dir", "02_output"))
@@ -933,6 +940,14 @@ def load_config(config_path: str | Path, check_files: bool = True) -> TagForgeCo
     if matrix_memory_mb < 32:
         raise ConfigError("performance.matrix_memory_mb must be >= 32")
     _warn_if_memory_exceeds_host(umi_duckdb_memory_mb=umi_duckdb_memory_mb, matrix_memory_mb=matrix_memory_mb)
+    defaults = "off"
+    if pi_seq_enabled:
+        defaults = apply_defaults(raw, segments, method, umi_max_distance)
+        if defaults == "legacy":
+            logger.warning("PI-seq defaults skipped for incompatible inline layout or UMI method. "
+                           "Preserving explicit settings. Use library.layout for the optimized workflow.")
+    elif "optimized" in pi_seq:
+        raise ConfigError("pi_seq.optimized requires library.type: PI-seq")
     paired = _paired_umi_config(raw)
     config = TagForgeConfig(
         path=path, workdir=workdir, output_dir=output_dir, samples=samples, segments=segments,
@@ -957,6 +972,7 @@ def load_config(config_path: str | Path, check_files: bool = True) -> TagForgeCo
         umi_workers=umi_workers, umi_batch_size=umi_batch_size,
         **umi_budgets,
         umi_sqlite_cache_mb=umi_sqlite_cache_mb, matrix_memory_mb=matrix_memory_mb,
+        layout_path=layout_path, pi_seq_defaults=defaults,
         pi_seq_enabled=pi_seq_enabled, pi_seq_dominance_threshold=pi_seq_dominance_threshold,
         pb_cb_enabled=pb_cb_enabled, pb_cb_dominance_threshold=pb_cb_dominance_threshold,
         chunk_size=chunk_size, extraction_preview_reads=preview_reads,

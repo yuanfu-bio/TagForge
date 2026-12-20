@@ -2,7 +2,9 @@
 
 这组功能用于[全长混合 FB 和相对 UMI 布局](mixed-fb.zh-CN.md)。它使用[双端 UMI 检查](paired-umi.zh-CN.md)保留的重叠序列和碱基质量，给每个 PB × FB × UMI 的归并过程留下记录。可信度描述测序证据和分组歧义。等级没有经过准确率校准，不能推断抗体数或真实邻近。
 
-## 启用
+## 覆盖默认值
+
+适配[PI-seq 默认布局](piseq-layout.zh-CN.md)时自动应用推荐代表并分级。下例将此模块改为审查模式。
 
 在已有 PI-seq 配置的 `umi` 下加入 `confidence`。保留原有的 `segments`、`paired_umi` 和其他配置。要求双端检查 `consensus` 为 `audit` 或 `correct`、`correction_method` 为 `directional`、`max_distance` 为 1。双端锚点须适配文库。也可以把这一段放在 `correction_umi` 下，只能配置一次。
 
@@ -15,9 +17,9 @@ umi:
 
 |模式|行为|
 |---|---|
-|`off`（默认）|沿用现有流程和输出架构。|
+|`off`|沿用现有流程和输出架构。|
 |`audit`|计算推荐代表、记录证据，按原代表运行后续步骤并分级。|
-|`apply`|采用推荐代表，再运行可选的[保守 indel 合并](umi-artifacts.zh-CN.md)、rmMP 和分级。|
+|`apply`（默认）|采用推荐代表，再运行可选的[保守 indel 合并](umi-artifacts.zh-CN.md)、rmMP 和分级。|
 
 `high_q` 接受 Phred 1–93，默认 30。初次启用或修改质量门槛需要重新运行 `correct` 及下游步骤。开启断点续跑时，使用 `tagforge run --config config.yaml` 即可按需更新。仅切换 `audit` 和 `apply` 时可复用纠错结果，从 `dedup` 重算。快速测试使用相同的选择规则，完整分级见正式运行结果。
 

@@ -8,6 +8,7 @@ from . import __version__
 from .config import ConfigError, load_config
 from .external_tools import check_external_tools
 from .pipeline import run_pipeline, run_step
+from .piseq_layout import TABLE_SUFFIXES, describe_config, init_piseq, preview_table
 from .sparse_matrix import export_matrix, pair_path
 from .quick_test import quick_test_sample, enforce_quick_test
 from .reports import _completed_summary_samples, _summary_lock, batch_report, write_summary
@@ -115,7 +116,7 @@ resume:
 
 
 def _common(parser):
-    parser.add_argument("--config", required=True, help="YAML configuration file")
+    parser.add_argument("--config", required=True, help="Project YAML or PI-seq layout .tsv/.csv")
     parser.add_argument("--sample", action="append", help="Sample name (repeatable; default: all)")
     parser.add_argument(
         "--threads", type=int, default=None,
@@ -143,7 +144,7 @@ def parser():
     migrate = commands.add_parser("migrate-parquet", help="Build sparse Parquet matrix artifacts from existing molecule detail")
     _common(migrate)
     summary = commands.add_parser("summary", help="Refresh the unified batch workbook from completed samples")
-    summary.add_argument("--config", required=True, help="YAML configuration file")
+    summary.add_argument("--config", required=True, help="Project YAML or PI-seq layout .tsv/.csv")
     quick = commands.add_parser("quick-test", help="Inspect a small read subset without running the full pipeline")
     quick.add_argument("--config", required=True)
     quick.add_argument("--sample", action="append", help="Sample name (repeatable; default: all)")
@@ -151,7 +152,11 @@ def parser():
     quick.add_argument("--threads", type=int, default=None, help="Cutadapt quick-test workers")
     validate = commands.add_parser("validate-config", help="Validate configuration and inputs")
     validate.add_argument("--config", required=True)
-    init = commands.add_parser("init-config", help="Write an example configuration")
+    layout = commands.add_parser("show-layout", help="Preview PI-seq CSV/TSV coordinates without FASTQ files")
+    layout.add_argument("--config", required=True, help="PI-seq layout .tsv/.csv")
+    init = commands.add_parser("init-config", help="Write an example YAML or PI-seq layout .tsv/.csv")
+    init.add_argument("--library", type=str.lower, choices=("pi-seq",),
+                      help="PI-seq YAML also creates a neighboring TSV. A CSV/TSV output implies PI-seq.")
     init.add_argument("--out", required=True); init.add_argument("--force", action="store_true")
     example = commands.add_parser("init-example", help="Generate a standalone deterministic synthetic project")
     example.add_argument("--out", required=True, help="Project directory")
@@ -204,12 +209,21 @@ def main(argv=None):
             out = generate_example(Path(args.out), EXAMPLE_CONFIG, force=args.force)
             print(f"Wrote synthetic example: {out}")
             return 0
+        if args.command == "show-layout":
+            print(preview_table(Path(args.config).expanduser().resolve()))
+            return 0
         if args.command == "init-config":
-            out = Path(args.out)
+            out = Path(args.out).expanduser()
+            if args.library or out.suffix.lower() in TABLE_SUFFIXES:
+                for file in init_piseq(out, args.force):
+                    print(f"Wrote PI-seq template: {file}")
+                return 0
             if out.exists() and not args.force: raise ConfigError(f"Refusing to overwrite existing file: {out} (use --force)")
             out.parent.mkdir(parents=True, exist_ok=True); out.write_text(EXAMPLE_CONFIG, encoding="utf-8")
             print(f"Wrote example configuration: {out}"); return 0
         config = load_config(args.config, check_files=True)
+        if config.pi_seq_enabled and args.command in ("validate-config", "run", "quick-test"):
+            print(describe_config(config))
         if args.command == "validate-config":
             versions = check_external_tools()
             print(

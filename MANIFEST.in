@@ -7,6 +7,7 @@ include docs/archive/manifest.json
 recursive-include docs/archive/2.0.0 *.md
 recursive-include docs/archive/validation *.json
 include configs/config.example.yaml
+include configs/PI-seq.csv configs/PI-seq.yaml
 include tests/fixtures/small_fastq/generate_example_data.py
 recursive-include tests/fixtures/small_fastq/config *.txt *.tsv
 prune tests/fixtures/pi_seq_dev
