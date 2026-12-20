@@ -5,6 +5,26 @@ from html import escape
 from .layout import BOUNDARY_STATES
 
 
+def artifact_panel(metrics):
+    if not metrics:
+        return ""
+    rows = "".join(
+        f"<tr><td>{escape(key.replace('_', ' ').capitalize())}</td><td>{int(n):,}</td></tr>"
+        for key, n in sorted(metrics["decisions"].items())
+    )
+    return (
+        '<section class="panel"><h2>UMI artifact review</h2>'
+        f'<p>Mode <code>{escape(metrics["mode"])}</code> · {metrics["events"]:,} observations'
+        f' · {metrics["candidates"]:,} eligible · {metrics["merged"]:,} merged'
+        f' · {metrics["recovered_reads"]:,} filtered reads recovered</p>'
+        f'<p class="sub">Before multi-PB filtering, molecules changed from {metrics["molecules_before"]:,}'
+        f' to {metrics["molecules_after"]:,}. Supporting reads changed from {metrics["reads_before"]:,}'
+        f' to {metrics["reads_after"]:,}.</p>'
+        '<table><tr><th>Proposed action or reason held</th><th>Observations</th></tr>'
+        + rows + '</table></section>'
+    )
+
+
 def boundary_panel(metrics):
     if not metrics:
         return ""

@@ -21,6 +21,7 @@ from .io_utils import atomic_text, sample_dirs, write_progress, write_json, writ
 from .logging_utils import sample_logger
 from .layout import (BOUNDARY_FIELDS, boundary_metrics, boundary_segment,
                      check_boundary, relative_sequence)
+from .umi_artifacts import Evidence, EVIDENCE_FIELDS
 
 
 _WORKER_CONFIG = None
@@ -299,7 +300,7 @@ def _target_display(config, role: str) -> str:
     return role
 
 
-def _correct_batch(batch, config, correctors, annotation):
+def _correct_batch(batch, config, correctors, annotation, evidence=None):
     counters = {
         segment.name: Counter() for segment in config.segments if segment.target != "umi"
     }
@@ -308,7 +309,7 @@ def _correct_batch(batch, config, correctors, annotation):
     trace_rows = []
     for row in batch:
         valid_row, rows = _correct_row(
-            row, config, correctors, annotation, counters, summary, config.trace_enabled
+            row, config, correctors, annotation, counters, summary, config.trace_enabled, evidence
         )
         if valid_row is not None:
             valid_rows.append(valid_row)
@@ -342,9 +343,13 @@ def _read_part_rows(path):
 def _correct_part(task, config, correctors, annotation):
     """Correct one extracted fragment and commit its output fragments."""
     index, path, valid_dir, trace_dir, compression, compression_level = task
+    evidence = Evidence(config, index) if config.artifact_merge.enabled else None
     valid_rows, trace_rows, local_counters, local_summary = _correct_batch(
-        _read_part_rows(path), config, correctors, annotation)
+        _read_part_rows(path), config, correctors, annotation, evidence)
     name = f"part-{index:08d}.parquet"
+    if evidence is not None:
+        write_parquet_columns(_evidence_path(Path(valid_dir)) / name, evidence.columns, EVIDENCE_FIELDS,
+                              compression_level=compression_level, compression=compression)
     fields = valid_fields(config)
     write_parquet_columns(
         Path(valid_dir) / name, {field: [row[field] for row in valid_rows] for field in fields},
@@ -362,6 +367,10 @@ def _correct_part_worker(task):
     if _WORKER_CONFIG is None or _WORKER_CORRECTORS is None or _WORKER_ANNOTATION is None:
         raise RuntimeError("Correction worker was not initialized")
     return _correct_part(task, _WORKER_CONFIG, _WORKER_CORRECTORS, _WORKER_ANNOTATION)
+
+
+def _evidence_path(valid):
+    return valid.with_name(valid.name[:-len(".valid_reads.parquet")] + ".umi_evidence.parquet")
 
 
 def _fragment_dataset(source: Path):
@@ -403,7 +412,8 @@ def _correction_fingerprint(config: TagForgeConfig, source: Path, sample_name: s
     return resume_fingerprint(config, sample_name, "correct")
 
 
-def evaluate_extracted_read(row, config, correctors, annotation, counters, summary, trace=True):
+def evaluate_extracted_read(row, config, correctors, annotation, counters, summary, trace=True,
+                            evidence=None, source_index=None):
     """Shared formal/QC read eligibility and exclusive rejection counters."""
     summary["total_reads"] += 1
     segment_columns = {
@@ -491,6 +501,8 @@ def evaluate_extracted_read(row, config, correctors, annotation, counters, summa
         values[target] = "".join(corrected_values) if all(corrected_values) else ""
     umi_segments = [segment for segment in config.segments if segment.target == "umi"]
     umi_values = decode_segment_payload(row[segment_columns["umi"]], umi_segments)
+    if evidence is not None:
+        first_window = umi_values[evidence.left.name]
     for segment in umi_segments:
         if segment.method == "relative":
             umi_values[segment.name] = relative_sequence(segment, umi_values[segment.name], corrections)
@@ -516,6 +528,9 @@ def evaluate_extracted_read(row, config, correctors, annotation, counters, summa
         summary["failure_umi_invalid"] += 1
     else:
         # Count once per read after ordinary QC, before any opt-in boundary filtering.
+        if evidence is not None:
+            evidence.add(values["barcode1"], fb_name, umi, first_window, corrections[evidence.fb.name],
+                         boundary, row["read_id"], source_index or summary["total_reads"])
         if boundary is not None:
             summary[f"boundary:{boundary.status}"] += 1
             summary[f"boundary:fb_{len(values['barcode2'])}nt:{boundary.status}"] += 1
@@ -683,6 +698,16 @@ def correct_sample(config: TagForgeConfig, sample_name: str, resume: bool = True
         resume_path.unlink(missing_ok=True)
         save_resume()
 
+
+    if config.artifact_merge.enabled:
+        if not source.is_dir():
+            raise ConfigError("artifact_merge requires extracted Parquet fragments. Rerun extract from FASTQ.")
+        # A worker writes a matched pair of fragments, including empty fragments.
+        # Reuse the committed valid part count to discard interrupted evidence writes.
+        evidence_writer = ParquetFragmentWriter(_evidence_path(valid_parquet), EVIDENCE_FIELDS,
+                                               config.chunk_size, resume=resumed, parts=valid_writer.part)
+        if evidence_writer.rows != summary["combined_valid"] + summary["failure_boundary_invalid"]:
+            raise ConfigError("UMI evidence disagrees with the correction checkpoint")
 
     def update_progress(status, input_fraction, resume_skip=None):
         elapsed = previous_elapsed + time.monotonic() - started
@@ -889,6 +914,8 @@ def correct_sample(config: TagForgeConfig, sample_name: str, resume: bool = True
             executor.shutdown()
     outputs = [valid_parquet, stats_path,
                dirs["corrected"] / f"{sample_name}.barcode2_not_in_annotation.tsv.gz"] + ([trace_parquet] if config.trace_enabled else [])
+    if config.artifact_merge.enabled:
+        outputs.append(_evidence_path(valid_parquet))
     result_summary["wall_seconds"] = previous_elapsed + time.monotonic() - started
     result_summary["reads_per_second"] = (
         summary["total_reads"] / result_summary["wall_seconds"]

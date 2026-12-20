@@ -132,6 +132,12 @@ def expected_outputs(config, sample, step):
         "report": [d["report"] / f"{sample}.report.xlsx", d["report"] / f"{sample}.report.html"]
                   + ([d["report"] / f"{sample}.dominance_qc.json"] if config.pb_cb_enabled else []),
     }[step]
+    if config.artifact_merge.enabled:
+        if step == "correct":
+            outputs.append(d["corrected"] / f"{sample}.umi_evidence.parquet")
+        elif step == "dedup":
+            outputs.extend(d["detail"] / f"{sample}.{suffix}"
+                           for suffix in ("umi_artifacts.tsv.gz", "umi_artifacts.json"))
     if step == "downsample":
         selection = _json(d["downsample"] / f"{sample}.selection.json")
         if selection:
@@ -169,6 +175,8 @@ def _stage_settings(config, step):
             for s in config.segments if s.target != "umi"], "sequence_only": config.barcode2_sequence_only,
             "annotation_columns": [config.fb_id_column, config.fb_sequence_column, config.fb_name_column],
             "allow_duplicate_names": config.allow_duplicate_names, "trace": config.trace_enabled}
+        if config.artifact_merge.enabled:
+            settings["umi_evidence"] = 1
         if any(s.window for s in config.segments):
             settings["layout"] = [{"name": s.name, "method": s.method, "window": list(s.window),
                                    "anchor": s.anchor, "offset": s.offset, "length": s.length,
@@ -179,6 +187,7 @@ def _stage_settings(config, step):
         return settings
     if step == "dedup":
         return {"names": names, "method": config.umi_method, "distance": config.umi_max_distance,
+            **({"artifact_merge": asdict(config.artifact_merge)} if config.artifact_merge.enabled else {}),
             "max_group_umis": config.umi_max_group_umis, "max_component_umis": config.umi_max_component_umis,
             "pi_seq": config.pi_seq_enabled, "dominance": config.pi_seq_dominance_threshold,
             "umi_tools": _package("umi-tools")}
@@ -209,7 +218,8 @@ def _inputs(config, sample, step):
         return [d["extracted"] / f"{sample}.extracted.parquet"] + [s.whitelist for s in config.segments
             if s.target != "umi" and s.whitelist] + ([config.fb_info] if not config.barcode2_sequence_only and config.fb_info else [])
     if step == "dedup":
-        return [d["corrected"] / f"{sample}.valid_reads.parquet"]
+        return [d["corrected"] / f"{sample}.valid_reads.parquet"] + (
+            [d["corrected"] / f"{sample}.umi_evidence.parquet"] if config.artifact_merge.enabled else [])
     if step in {"matrix", "downsample"}:
         paths = [molecule_source(config, sample)]
         if step == "downsample" and not config.pb_cb_enabled:
@@ -477,7 +487,10 @@ def _obsolete_outputs(config, sample, step):
                 f"02_corrected/{sample}.barcode2_annotation_qc.tsv",
                 f"02_corrected/{sample}.valid_reads.tsv.gz",
                 f"02_corrected/{sample}.barcode_correction_trace.tsv.gz"] + (
+                    [] if config.artifact_merge.enabled else [f"02_corrected/{sample}.umi_evidence.parquet"]) + (
                     [f"02_corrected/{sample}.barcode_correction_trace.parquet"] if not config.trace_enabled else [])
+    if step == "dedup" and not config.artifact_merge.enabled:
+        return [f"03_molecules/{sample}.umi_artifacts.tsv.gz", f"03_molecules/{sample}.umi_artifacts.json"]
     if step == "matrix":
         return [f"04_matrix/{sample}.raw_count_matrix.tsv.gz"]
     if step == "downsample":

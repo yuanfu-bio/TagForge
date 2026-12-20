@@ -16,6 +16,7 @@ from .config import ConfigError, TagForgeConfig
 from .io_utils import sample_dirs, write_progress
 from .logging_utils import ProgressThrottle, sample_logger
 from .pi_seq import filter_pi_seq_molecules
+from .umi_artifacts import process_artifacts
 
 
 def _umi_clusterer(method: str):
@@ -374,9 +375,6 @@ def _dedup_sample_external_sort(config: TagForgeConfig, sample_name: str):
         clustering_seconds = time.monotonic() - clustering_started
         progress("completed")
         logger.info("dedup_umi_scope\tpeak_group_umis=%s\tpeak_component_umis=%s\tpeak_batch_umis=%s", group_stats["peak_group_umis"], group_stats["peak_component_umis"], peak_batch_umis)
-        if config.pi_seq_enabled:
-            pi_stats = filter_pi_seq_molecules(config, sample_name, parquet_output)
-            logger.info("pi_seq_summary\ttotal_fb_umis=%s\tmulti_pi_ratio=%s\tmp_ratio=%s", pi_stats["total_fb_umis"], pi_stats["multi_pi_ratio"], pi_stats["mp_ratio"])
         return parquet_output, {"valid_reads": reads, "molecules": molecules, "duplicates": reads - molecules, "groups": total_groups, "total_groups": total_groups, "components": groups_processed, "raw_umis": raw_umis_processed, "total_raw_umis": total_raw_umis, "requested_workers": requested_workers, "workers": workers, "requested_aggregation_workers": aggregation_workers, "aggregation_workers": aggregation_workers, "batches_submitted": batches_submitted, "batches_completed": batches_completed, "umi_batch_size": config.umi_batch_size, "peak_batch_umis": peak_batch_umis, **group_stats, "aggregation_backend": "external_sort", "sort_memory_mb": config.umi_sort_memory_mb, "aggregation_seconds": aggregation_seconds, "clustering_seconds": clustering_seconds, "wall_seconds": time.monotonic() - started}
     except Exception:
         progress("failed")
@@ -561,10 +559,6 @@ def _dedup_sample_duckdb(config: TagForgeConfig, sample_name: str):
         progress("completed")
         logger.info("dedup_umi_scope\tpeak_group_umis=%s\tpeak_component_umis=%s\tpeak_batch_umis=%s",
                     group_stats["peak_group_umis"], group_stats["peak_component_umis"], peak_batch_umis)
-        if config.pi_seq_enabled:
-            pi_stats = filter_pi_seq_molecules(config, sample_name, parquet_output)
-            logger.info("pi_seq_summary\ttotal_fb_umis=%s\tmulti_pi_ratio=%s\tmp_ratio=%s",
-                        pi_stats["total_fb_umis"], pi_stats["multi_pi_ratio"], pi_stats["mp_ratio"])
         return parquet_output, {
             "valid_reads": reads, "molecules": molecules, "duplicates": reads - molecules,
             "groups": total_groups, "total_groups": total_groups, "components": components,
@@ -587,10 +581,28 @@ def _dedup_sample_duckdb(config: TagForgeConfig, sample_name: str):
 
 
 def dedup_sample(config: TagForgeConfig, sample_name: str):
-    if config.umi_aggregation_backend == "duckdb":
-        return _dedup_sample_duckdb(config, sample_name)
-    if config.umi_aggregation_backend == "external_sort":
-        return _dedup_sample_external_sort(config, sample_name)
+    started = time.monotonic()
+    backend = {"duckdb": _dedup_sample_duckdb, "external_sort": _dedup_sample_external_sort,
+               "sqlite": _dedup_sample_sqlite}[config.umi_aggregation_backend]
+    path, summary = backend(config, sample_name)
+    if config.pi_seq_enabled:
+        dirs = sample_dirs(config.output_dir, sample_name)
+        logger = sample_logger(sample_name, dirs["logs"] / f"{sample_name}.pipeline.log")
+        if config.artifact_merge.enabled:
+            stats = process_artifacts(config, sample_name, path, molecule_fields(config))
+            summary["artifact_merge"] = stats
+            summary["molecules"] = stats["molecules_after"]
+            summary["duplicates"] = stats["reads_after"] - stats["molecules_after"]
+            logger.info("umi_artifact_merge\tmode=%s\tcandidates=%s\tmerged=%s\trecovered_reads=%s",
+                        stats["mode"], stats["candidates"], stats["merged"], stats["recovered_reads"])
+        pi_stats = filter_pi_seq_molecules(config, sample_name, path)
+        logger.info("pi_seq_summary\ttotal_fb_umis=%s\tmulti_pi_ratio=%s\tmp_ratio=%s",
+                    pi_stats["total_fb_umis"], pi_stats["multi_pi_ratio"], pi_stats["mp_ratio"])
+        summary["wall_seconds"] = time.monotonic() - started
+    return path, summary
+
+
+def _dedup_sample_sqlite(config, sample_name):
     dirs = sample_dirs(config.output_dir, sample_name)
     logger = sample_logger(sample_name, dirs["logs"] / f"{sample_name}.pipeline.log")
     source = resolve_table(dirs["corrected"] / f"{sample_name}.valid_reads.parquet",
@@ -846,9 +858,6 @@ def dedup_sample(config: TagForgeConfig, sample_name: str):
         connection.close()
         shutil.rmtree(scratch)
     wall_seconds = time.monotonic() - started
-    if config.pi_seq_enabled:
-        pi_stats = filter_pi_seq_molecules(config, sample_name, parquet_output)
-        logger.info("pi_seq_summary\ttotal_fb_umis=%s\tmulti_pi_ratio=%s\tmp_ratio=%s", pi_stats["total_fb_umis"], pi_stats["multi_pi_ratio"], pi_stats["mp_ratio"])
     return parquet_output, {
         "valid_reads": reads,
         "molecules": molecules,

@@ -17,8 +17,9 @@ from .fastq import paired_fastq
 from .io_utils import atomic_text, sample_dirs, write_tsv
 from .logging_utils import sample_logger
 from .layout import BOUNDARY_FIELDS, boundary_metrics, boundary_segment
-from .report_style import REPORT_CSS, DARK_CSS, THEME_JS, boundary_panel
+from .report_style import REPORT_CSS, DARK_CSS, THEME_JS, boundary_panel, artifact_panel
 from .umi_correct import deduplicate_umis
+from .umi_artifacts import Evidence, preview_artifacts
 
 
 def _quick_extract(record, segments, segment_columns=None):
@@ -69,6 +70,7 @@ def quick_test_sample(config: TagForgeConfig, sample_name: str, max_reads: int):
     correctors = _build_correctors(config)
     fb = boundary_segment(config)
     reasons = rejection_reasons(config)
+    evidence = Evidence(config, 0) if config.artifact_merge.enabled else None
 
     segment_counts = {segment.name: Counter() for segment in config.segments}
     r1_lengths, r2_lengths = Counter(), Counter()
@@ -160,7 +162,8 @@ def quick_test_sample(config: TagForgeConfig, sample_name: str, max_reads: int):
             local_summary = Counter()
             valid_row, trace = evaluate_extracted_read(
                 row, config, correctors, annotation, correction_counters, local_summary,
-                trace=config.quick_test_read_details and fb is not None)
+                trace=config.quick_test_read_details and fb is not None, evidence=evidence,
+                source_index=totals["reads"])
             totals.update(local_summary)
             if config.quick_test_read_details:
                 reason = next((r for r in reasons if local_summary[f"failure_{r}"]), "")
@@ -186,11 +189,22 @@ def quick_test_sample(config: TagForgeConfig, sample_name: str, max_reads: int):
     if not totals["reads"]:
         raise ValueError(f"No reads found for sample {sample_name}")
     molecules = 0
-    for counts in umi_groups.values():
+    preview = []
+    for (pb, feature), counts in umi_groups.items():
         assignments = deduplicate_umis(dict(counts), config.umi_method, config.umi_max_distance)
         molecules += len(set(assignments.values()))
+        if evidence is not None:
+            support = Counter()
+            for umi, n in counts.items():
+                support[assignments[umi]] += n
+            preview.extend((pb, feature, umi, support[umi], raw)
+                           for umi, raw in Counter(assignments.values()).items())
+    artifacts = preview_artifacts(config, evidence, preview) if evidence is not None else {}
+    if artifacts:
+        molecules = artifacts["molecules_after"]
     elapsed = time.monotonic() - started
     valid_reads = totals["combined_valid"]
+    supporting_reads = valid_reads + artifacts.get("recovered_reads", 0)
     valid_rate = _rate(valid_reads, totals["reads"])
     n_base_rate = _rate(totals["n_bases"], totals["bases"])
     failures = []
@@ -223,7 +237,7 @@ def quick_test_sample(config: TagForgeConfig, sample_name: str, max_reads: int):
         {"scope": "sample", "metric": "combined_valid_reads", "value": valid_reads},
         {"scope": "sample", "metric": "combined_valid_rate", "value": f"{_rate(valid_reads, totals['reads']):.8f}"},
         {"scope": "sample", "metric": "deduplicated_molecules", "value": molecules},
-        {"scope": "sample", "metric": "duplication_ratio", "value": f"{100 * _rate(valid_reads - molecules, valid_reads):.8f}"},
+        {"scope": "sample", "metric": "duplication_ratio", "value": f"{100 * _rate(supporting_reads - molecules, supporting_reads):.8f}"},
         {"scope": "sample", "metric": "duplication_ratio_unit", "value": "percent"},
         {"scope": "sample", "metric": "rate_unit", "value": "fraction"},
     ]
@@ -234,6 +248,12 @@ def quick_test_sample(config: TagForgeConfig, sample_name: str, max_reads: int):
     boundary = boundary_metrics(config, totals)
     metric_rows.extend({"scope": "boundary", "metric": key, "value": value}
                        for key, value in boundary.items())
+    for key, value in artifacts.items():
+        if isinstance(value, dict):
+            metric_rows.extend({"scope": f"artifact_merge:{key}", "metric": k, "value": n}
+                               for k, n in value.items())
+        else:
+            metric_rows.append({"scope": "artifact_merge", "metric": key, "value": value})
     for segment in config.segments:
         count = segment_counts[segment.name]
         scope = f"segment:{segment.name}"
@@ -292,7 +312,7 @@ def quick_test_sample(config: TagForgeConfig, sample_name: str, max_reads: int):
         "names": [name for name, _ in top_features],
         "counts": [count for _, count in top_features],
     }).replace("<", "\\u003c")
-    duplication = 100 * _rate(valid_reads - molecules, valid_reads)
+    duplication = 100 * _rate(supporting_reads - molecules, supporting_reads)
     details = [
         ("QC status", qc_status.title()),
         ("Eligible reads", f"{valid_reads:,}"),
@@ -354,6 +374,7 @@ def quick_test_sample(config: TagForgeConfig, sample_name: str, max_reads: int):
 <div class="card"><div class="sub">Duplication</div><div class="value">{duplication:.2f}%</div></div></div>
 {warning_html}
 {boundary_panel(boundary)}
+{artifact_panel(artifacts)}
 <div class="report-grid"><section class="panel"><h2>Segment QC</h2><div class="table-wrap"><table><tr><th>Barcode</th><th>Segment</th><th>Mode</th><th>Extracted</th><th>Linker</th><th>Final</th><th>Fixed Reads</th></tr>{''.join(segment_rows)}</table></div></section>
 <section class="panel"><h2>Quick Test Details</h2><table><tr><th>Metric</th><th>Value</th></tr>{detail_rows}</table></section></div>
 <div class="report-grid"><section class="panel"><h2>Top 20 Feature</h2>{chart_content}</section>
@@ -372,6 +393,7 @@ def quick_test_sample(config: TagForgeConfig, sample_name: str, max_reads: int):
     return {
         "sample": sample_name, "reads": totals["reads"], "valid_rate": valid_rate,
         **({"boundary": boundary} if boundary else {}),
+        **({"artifact_merge": artifacts} if artifacts else {}),
         "qc_status": qc_status, "qc_failures": failures, "read_qc": read_qc_path if config.quick_test_read_details else None,
         "molecules": molecules, "elapsed": elapsed, "reads_scanned": reads_scanned,
         "stats": stats_path, "html": html_path, "read_ids": ids_path if config.quick_test_read_details else None, "log": log_path,

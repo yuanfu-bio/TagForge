@@ -178,6 +178,10 @@ def _selected(config, requested):
 
 
 def _print_boundary_check(summary):
+    review = summary.get("artifact_merge")
+    if review:
+        print(f"  UMI artifacts ({review['mode']}): candidates={review['candidates']:,}, "
+              f"merged={review['merged']:,}, recovered={review['recovered_reads']:,}")
     check = summary.get("boundary")
     if check:
         print(f"  FB/linker ({check['policy']}): examined={check['examined']:,}, "

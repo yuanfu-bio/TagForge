@@ -88,6 +88,8 @@ umi:
 
 ## FB 与下游 linker 的双锚点检查
 
+要在 directional 去重后审查单 read 假分子，参见[PI-seq UMI 假分子合并](umi-artifacts.zh-CN.md)。该功能需要单独开启。
+
 先确定 FB，再检查 FB 末端与下游 linker 之间的间距。上例以 8 nt 为预期间距，在前后各 3 nt 内寻找完整的精确匹配，因此覆盖 5–11 nt。`linker_search_radius` 控制这段搜索范围，独立于 FB 纠错的 `max_shift`。没有设置 `downstream_linker` 时，请同时省略搜索半径和过滤策略。
 
 若 FB 和 linker 同时右移一位，间距保持 8 nt，程序记录 `shifted`。若 FB 起点正常，linker 提前一位，间距只有 7 nt，直接取满 8 位会包含 linker 的第一个碱基。程序记录 `gap_short`。两种情况都不会触发补碱基、重新指定 FB 或跨 UMI 合并。FB 选择时已判为歧义、未通过面板或 UMI 检查的 reads 保留原拒绝原因。

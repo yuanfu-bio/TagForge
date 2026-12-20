@@ -53,6 +53,17 @@ class CorrectionConfig:
 
 
 @dataclass(frozen=True)
+class ArtifactMergeConfig:
+    mode: str = "off"
+    min_parent_reads: int = 3
+    recover_filtered: bool = False
+
+    @property
+    def enabled(self):
+        return self.mode != "off"
+
+
+@dataclass(frozen=True)
 class SegmentConfig:
     name: str
     target: str
@@ -134,6 +145,7 @@ class TagForgeConfig:
     raw: Dict[str, Any] = field(default_factory=dict)
     variable_barcodes: tuple[str, ...] = field(default=(), repr=False)
     variable_annotation: Optional[Dict[str, str]] = field(default=None, repr=False)
+    artifact_merge: ArtifactMergeConfig = field(default_factory=ArtifactMergeConfig)
 
     def sample(self, name: str) -> SampleConfig:
         for sample in self.samples:
@@ -205,7 +217,7 @@ def _validate_config_keys(raw):
     sections = {
         "project": {"name", "workdir", "output_dir"},
         "correction_barcode": _CORRECTION_KEYS,
-        "correction_umi": {"method", "correction_method", "max_distance"},
+        "correction_umi": {"method", "correction_method", "max_distance", "artifact_merge"},
         "linker": {"max_mismatch", "strategy"},
         "downsample": {"enabled", "ratios", "random_seed"},
         "quick_test": {"enabled", "reads", "min_valid_rate", "max_n_base_rate"},
@@ -240,7 +252,7 @@ def _validate_config_keys(raw):
             if role == "barcode2":
                 allowed |= {"sequence_only", "annotation", "barcode2_annotation"}
             if role == "umi":
-                allowed |= {"method", "correction_method", "max_distance"}
+                allowed |= {"method", "correction_method", "max_distance", "artifact_merge"}
             _known_keys(section, allowed, role)
             for key in ("annotation", "barcode2_annotation"):
                 if key in section:
@@ -250,6 +262,33 @@ def _validate_config_keys(raw):
         for key in ("annotation", "barcode2_annotation"):
             if key in group:
                 _known_keys(group[key], _ANNOTATION_KEYS, f"barcode[].{key}")
+
+
+def _artifact_merge_config(raw):
+    sections = [raw.get(key) for key in ("umi", "correction_umi")]
+    entries = [s["artifact_merge"] for s in sections if isinstance(s, dict) and "artifact_merge" in s]
+    if not entries:
+        return ArtifactMergeConfig()
+    if len(entries) != 1:
+        raise ConfigError("Set artifact_merge only once under umi or correction_umi")
+    options = entries[0]
+    _known_keys(options, {"mode", "min_parent_reads", "max_child_reads", "max_indel",
+                          "require_boundary_evidence", "exclude_multi_pb", "recover_filtered"}, "artifact_merge")
+    mode = options.get("mode", "off")
+    if mode is False:  # YAML 1.1 parses unquoted off as a boolean.
+        mode = "off"
+    if mode not in ("off", "audit", "conservative"):
+        raise ConfigError("artifact_merge.mode must be off, audit or conservative")
+    support = _integer(options.get("min_parent_reads", 3), "artifact_merge.min_parent_reads")
+    if support < 3:
+        raise ConfigError("artifact_merge.min_parent_reads must be >= 3")
+    for key in ("max_child_reads", "max_indel"):
+        if _integer(options.get(key, 1), f"artifact_merge.{key}") != 1:
+            raise ConfigError(f"artifact_merge.{key} currently supports only 1")
+    for key in ("require_boundary_evidence", "exclude_multi_pb"):
+        if not _as_bool(options.get(key, True)):
+            raise ConfigError(f"artifact_merge.{key} must be true")
+    return ArtifactMergeConfig(mode, support, _as_bool(options.get("recover_filtered", False)))
 
 
 def _integer(value, key):
@@ -816,6 +855,7 @@ def load_config(config_path: str | Path, check_files: bool = True) -> TagForgeCo
         fb_sequence_column=str(ann.get("sequence_column", "sequence")),
         fb_name_column=str(ann.get("name_column", "antibody_name")),
         allow_duplicate_names=_as_bool(ann.get("allow_duplicate_names", False)),
+        artifact_merge=_artifact_merge_config(raw),
         umi_method=method, umi_max_distance=umi_max_distance,
         downsample_enabled=_as_bool(ds.get("enabled", True)), downsample_ratios=sorted(set(ratios)),
         downsample_seed=_integer(ds.get("random_seed", 12345), "downsample.random_seed"),
@@ -854,4 +894,7 @@ def load_config(config_path: str | Path, check_files: bool = True) -> TagForgeCo
     if any(s.method in {"variable", "relative"} for s in segments):
         from .layout import prepare_layout
         prepare_layout(config, check_files)
+    if config.artifact_merge.enabled:
+        from .umi_artifacts import validate_layout
+        validate_layout(config)
     return config

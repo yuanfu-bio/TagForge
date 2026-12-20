@@ -148,6 +148,11 @@ refer to the matched `FB.start` or `FB.end` on the same read. See the
 [8 + variable FB + 8 example](docs/mixed-fb.zh-CN.md) for the whitelist,
 panel and downstream linker settings.
 
+For PI-seq, the optional [UMI artifact review](docs/umi-artifacts.zh-CN.md)
+checks residual single-read insertions and deletions after directional
+clustering and before multi-PB filtering. Start with `umi.artifact_merge.mode: audit`
+to inspect decisions while preserving molecule counts.
+
 See the [configuration template](configs/config.example.yaml) for a complete
 working example. Validate your configuration, then run all discovered samples:
 
