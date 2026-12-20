@@ -38,12 +38,12 @@ class Evidence:
         self.part = part
         self.columns = {k: [] for k in EVIDENCE_FIELDS}
 
-    def add(self, pb, fb, umi, first_window, hit, boundary, read_id, row):
+    def add(self, pb, fb, umi, first_window, hit, boundary, read_id, row, paired_corrected=False):
         kind = "other"
         observed = ""
         if hit.mismatch_distance == 0:
             if boundary.status == "normal":
-                kind = "clean"
+                kind = "paired_corrected" if paired_corrected else "clean"
             elif hit.shift_distance == 1 and boundary.status == "shifted":
                 # The first UMI starts at read base zero. Keep the complete observed prefix.
                 observed = first_window[:self.left.length + 1]

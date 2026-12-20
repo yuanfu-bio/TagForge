@@ -25,6 +25,25 @@ def artifact_panel(metrics):
     )
 
 
+def paired_panel(metrics):
+    if not metrics:
+        return ""
+    rows = "".join(
+        f"<tr><td>{escape(key.replace('_', ' ').capitalize())}</td><td>{value:,}</td></tr>"
+        for key, value in metrics.items() if key.startswith(("consensus_", "structure_"))
+    )
+    return (
+        '<section class="panel"><h2>Paired UMI and insert structure</h2>'
+        f'<p>Consensus <code>{escape(metrics["consensus"])}</code> · '
+        f'Structure <code>{escape(metrics["structure"])}</code> · '
+        f'{metrics["examined"]:,} eligible read pairs · {metrics["action_correct"]:,} corrected · '
+        f'{metrics["action_filter"]:,} excluded</p>'
+        '<p class="sub">Each pair contributes one consensus status and one structure status. '
+        'A missing anchor alone does not exclude a pair.</p>'
+        '<table><tr><th>Check</th><th>Read pairs</th></tr>' + rows + '</table></section>'
+    )
+
+
 def boundary_panel(metrics):
     if not metrics:
         return ""

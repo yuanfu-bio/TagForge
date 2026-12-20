@@ -64,6 +64,22 @@ class ArtifactMergeConfig:
 
 
 @dataclass(frozen=True)
+class PairedUMIConfig:
+    consensus: str = "off"
+    structure: str = "off"
+    r1_anchor: str = ""
+    extended_linker: str = ""
+    min_r1_q: int = 30
+    max_r2_q: int = 19
+    max_differences: int = 3
+    min_loss: int = 4
+
+    @property
+    def enabled(self):
+        return self.consensus != "off" or self.structure != "off"
+
+
+@dataclass(frozen=True)
 class SegmentConfig:
     name: str
     target: str
@@ -145,6 +161,7 @@ class TagForgeConfig:
     raw: Dict[str, Any] = field(default_factory=dict)
     variable_barcodes: tuple[str, ...] = field(default=(), repr=False)
     variable_annotation: Optional[Dict[str, str]] = field(default=None, repr=False)
+    paired_umi: PairedUMIConfig = field(default_factory=PairedUMIConfig)
     artifact_merge: ArtifactMergeConfig = field(default_factory=ArtifactMergeConfig)
 
     def sample(self, name: str) -> SampleConfig:
@@ -217,7 +234,7 @@ def _validate_config_keys(raw):
     sections = {
         "project": {"name", "workdir", "output_dir"},
         "correction_barcode": _CORRECTION_KEYS,
-        "correction_umi": {"method", "correction_method", "max_distance", "artifact_merge"},
+        "correction_umi": {"method", "correction_method", "max_distance", "artifact_merge", "paired_umi"},
         "linker": {"max_mismatch", "strategy"},
         "downsample": {"enabled", "ratios", "random_seed"},
         "quick_test": {"enabled", "reads", "min_valid_rate", "max_n_base_rate"},
@@ -252,7 +269,7 @@ def _validate_config_keys(raw):
             if role == "barcode2":
                 allowed |= {"sequence_only", "annotation", "barcode2_annotation"}
             if role == "umi":
-                allowed |= {"method", "correction_method", "max_distance", "artifact_merge"}
+                allowed |= {"method", "correction_method", "max_distance", "artifact_merge", "paired_umi"}
             _known_keys(section, allowed, role)
             for key in ("annotation", "barcode2_annotation"):
                 if key in section:
@@ -262,6 +279,39 @@ def _validate_config_keys(raw):
         for key in ("annotation", "barcode2_annotation"):
             if key in group:
                 _known_keys(group[key], _ANNOTATION_KEYS, f"barcode[].{key}")
+
+
+def _paired_umi_config(raw):
+    sections = [raw.get(key) for key in ("umi", "correction_umi")]
+    entries = [s["paired_umi"] for s in sections if isinstance(s, dict) and "paired_umi" in s]
+    if not entries:
+        return PairedUMIConfig()
+    if len(entries) != 1:
+        raise ConfigError("Set paired_umi only once under umi or correction_umi")
+    options = entries[0]
+    _known_keys(options, set(PairedUMIConfig.__dataclass_fields__), "paired_umi")
+    values = dict(options)
+    for key, mode in (("structure", "filter"), ("consensus", "correct")):
+        value = options.get(key, "off")
+        if value is False:
+            value = "off"
+        if value not in ("off", "audit", mode):
+            raise ConfigError(f"paired_umi.{key} must be off, audit or {mode}")
+        values[key] = value
+    for name in ("min_r1_q", "max_r2_q", "max_differences", "min_loss"):
+        if name in values:
+            values[name] = _integer(values[name], "paired_umi." + name)
+    cfg = PairedUMIConfig(**values)
+    for name, length, required in (("r1_anchor", 8, cfg.enabled),
+                                   ("extended_linker", 16, cfg.structure != "off")):
+        seq = getattr(cfg, name)
+        if not isinstance(seq, str) or (required or seq) and (len(seq) < length or set(seq) - set("ACGT")):
+            raise ConfigError(f"paired_umi.{name} requires at least {length} ACGT bases")
+    if not 0 <= cfg.max_r2_q < cfg.min_r1_q <= 93:
+        raise ConfigError("paired_umi requires 0 <= max_r2_q < min_r1_q <= 93")
+    if cfg.max_differences < 1 or cfg.min_loss < 2:
+        raise ConfigError("paired_umi requires max_differences >= 1 and min_loss >= 2")
+    return cfg
 
 
 def _artifact_merge_config(raw):
@@ -856,6 +906,7 @@ def load_config(config_path: str | Path, check_files: bool = True) -> TagForgeCo
         fb_name_column=str(ann.get("name_column", "antibody_name")),
         allow_duplicate_names=_as_bool(ann.get("allow_duplicate_names", False)),
         artifact_merge=_artifact_merge_config(raw),
+        paired_umi=_paired_umi_config(raw),
         umi_method=method, umi_max_distance=umi_max_distance,
         downsample_enabled=_as_bool(ds.get("enabled", True)), downsample_ratios=sorted(set(ratios)),
         downsample_seed=_integer(ds.get("random_seed", 12345), "downsample.random_seed"),
@@ -894,6 +945,9 @@ def load_config(config_path: str | Path, check_files: bool = True) -> TagForgeCo
     if any(s.method in {"variable", "relative"} for s in segments):
         from .layout import prepare_layout
         prepare_layout(config, check_files)
+    if config.paired_umi.enabled:
+        from .paired_umi import validate_layout as validate_pair
+        validate_pair(config)
     if config.artifact_merge.enabled:
         from .umi_artifacts import validate_layout
         validate_layout(config)

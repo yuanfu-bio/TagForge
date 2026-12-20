@@ -148,6 +148,11 @@ refer to the matched `FB.start` or `FB.end` on the same read. See the
 [8 + variable FB + 8 example](docs/mixed-fb.zh-CN.md) for the whitelist,
 panel and downstream linker settings.
 
+For PI-seq with overlapping mates, [paired UMI checks](docs/paired-umi.zh-CN.md)
+compare R2 with reverse-complemented R1 before clustering. Start with both
+`umi.paired_umi.consensus` and `umi.paired_umi.structure` set to `audit`.
+Both features default to off. Anchors must match the library design.
+
 For PI-seq, the optional [UMI artifact review](docs/umi-artifacts.zh-CN.md)
 checks residual single-read insertions and deletions after directional
 clustering and before multi-PB filtering. Start with `umi.artifact_merge.mode: audit`

@@ -22,6 +22,8 @@ from .logging_utils import sample_logger
 from .layout import (BOUNDARY_FIELDS, boundary_metrics, boundary_segment,
                      check_boundary, relative_sequence)
 from .umi_artifacts import Evidence, EVIDENCE_FIELDS
+from .paired_umi import (WINDOW_FIELDS, DETAIL_FIELDS, EVENT_FIELDS, PairEvents, check_pair,
+                         paired_metrics)
 
 
 _WORKER_CONFIG = None
@@ -300,7 +302,7 @@ def _target_display(config, role: str) -> str:
     return role
 
 
-def _correct_batch(batch, config, correctors, annotation, evidence=None):
+def _correct_batch(batch, config, correctors, annotation, evidence=None, events=None):
     counters = {
         segment.name: Counter() for segment in config.segments if segment.target != "umi"
     }
@@ -309,7 +311,8 @@ def _correct_batch(batch, config, correctors, annotation, evidence=None):
     trace_rows = []
     for row in batch:
         valid_row, rows = _correct_row(
-            row, config, correctors, annotation, counters, summary, config.trace_enabled, evidence
+            row, config, correctors, annotation, counters, summary, config.trace_enabled, evidence,
+            events=events,
         )
         if valid_row is not None:
             valid_rows.append(valid_row)
@@ -344,9 +347,13 @@ def _correct_part(task, config, correctors, annotation):
     """Correct one extracted fragment and commit its output fragments."""
     index, path, valid_dir, trace_dir, compression, compression_level = task
     evidence = Evidence(config, index) if config.artifact_merge.enabled else None
+    events = PairEvents(index) if config.paired_umi.enabled else None
     valid_rows, trace_rows, local_counters, local_summary = _correct_batch(
-        _read_part_rows(path), config, correctors, annotation, evidence)
+        _read_part_rows(path), config, correctors, annotation, evidence, events)
     name = f"part-{index:08d}.parquet"
+    if events is not None:
+        write_parquet_columns(_paired_path(Path(valid_dir)) / name, events.columns, EVENT_FIELDS,
+                              compression_level=compression_level, compression=compression)
     if evidence is not None:
         write_parquet_columns(_evidence_path(Path(valid_dir)) / name, evidence.columns, EVIDENCE_FIELDS,
                               compression_level=compression_level, compression=compression)
@@ -367,6 +374,10 @@ def _correct_part_worker(task):
     if _WORKER_CONFIG is None or _WORKER_CORRECTORS is None or _WORKER_ANNOTATION is None:
         raise RuntimeError("Correction worker was not initialized")
     return _correct_part(task, _WORKER_CONFIG, _WORKER_CORRECTORS, _WORKER_ANNOTATION)
+
+
+def _paired_path(valid):
+    return valid.with_name(valid.name[:-len(".valid_reads.parquet")] + ".paired_umi.parquet")
 
 
 def _evidence_path(valid):
@@ -391,11 +402,13 @@ REJECTION_REASONS = ("extraction_failed", "barcode_ambiguous", "barcode_invalid"
 
 
 def rejection_reasons(config):
-    return REJECTION_REASONS + (("boundary_invalid",) if boundary_segment(config) else ())
+    return (REJECTION_REASONS + (("boundary_invalid",) if boundary_segment(config) else ())
+            + (("structure_invalid",) if config.paired_umi.enabled else ()))
 
 
 def trace_fields(config):
-    return TRACE_FIELDS + BOUNDARY_FIELDS if boundary_segment(config) else TRACE_FIELDS
+    return (TRACE_FIELDS + (BOUNDARY_FIELDS if boundary_segment(config) else [])
+            + (DETAIL_FIELDS if config.paired_umi.enabled else []))
 
 
 def valid_fields(config: TagForgeConfig):
@@ -413,7 +426,7 @@ def _correction_fingerprint(config: TagForgeConfig, source: Path, sample_name: s
 
 
 def evaluate_extracted_read(row, config, correctors, annotation, counters, summary, trace=True,
-                            evidence=None, source_index=None):
+                            evidence=None, source_index=None, events=None):
     """Shared formal/QC read eligibility and exclusive rejection counters."""
     summary["total_reads"] += 1
     segment_columns = {
@@ -425,6 +438,8 @@ def evaluate_extracted_read(row, config, correctors, annotation, counters, summa
         "read_id", *segment_columns.values(),
         "methods", "status",
     }
+    if config.paired_umi.enabled:
+        required.update(WINDOW_FIELDS)
     missing = required - set(row)
     if missing:
         raise ConfigError(
@@ -528,17 +543,32 @@ def evaluate_extracted_read(row, config, correctors, annotation, counters, summa
         summary["failure_umi_invalid"] += 1
     else:
         # Count once per read after ordinary QC, before any opt-in boundary filtering.
-        if evidence is not None:
-            evidence.add(values["barcode1"], fb_name, umi, first_window, corrections[evidence.fb.name],
-                         boundary, row["read_id"], source_index or summary["total_reads"])
         if boundary is not None:
             summary[f"boundary:{boundary.status}"] += 1
             summary[f"boundary:fb_{len(values['barcode2'])}nt:{boundary.status}"] += 1
             if boundary.gap is not None:
                 summary[f"boundary:gap_{boundary.gap}nt"] += 1
-            if boundary.rejected:
-                summary["failure_boundary_invalid"] += 1
+        index = source_index or summary["total_reads"]
+        paired_corrected = False
+        if config.paired_umi.enabled and not boundary.rejected:
+            fb = boundary_segment(config)
+            decision = check_pair(config, row, corrections[fb.name], boundary, umi, summary)
+            if events is not None:
+                events.add(index, row["read_id"], values["barcode1"], fb_name, values["barcode2"], decision)
+            if trace:
+                next(t for t in trace_rows if t["segment_name"] == fb.name).update(decision)
+            if decision["paired_action"] == "filter":
+                summary["failure_structure_invalid"] += 1
                 return None, trace_rows
+            if decision["paired_action"] == "correct":
+                umi = decision["mate_umi"]
+                paired_corrected = True
+        if evidence is not None:
+            evidence.add(values["barcode1"], fb_name, umi, first_window, corrections[evidence.fb.name],
+                         boundary, row["read_id"], index, paired_corrected)
+        if boundary is not None and boundary.rejected:
+            summary["failure_boundary_invalid"] += 1
+            return None, trace_rows
         summary["combined_valid"] += 1
         return {
             "read_id": row["read_id"], config.target_name("barcode1"): values["barcode1"],
@@ -699,6 +729,13 @@ def correct_sample(config: TagForgeConfig, sample_name: str, resume: bool = True
         save_resume()
 
 
+    if config.paired_umi.enabled:
+        if not source.is_dir():
+            raise ConfigError("paired_umi requires extracted Parquet fragments. Rerun extract from FASTQ.")
+        event_writer = ParquetFragmentWriter(_paired_path(valid_parquet), EVENT_FIELDS,
+                                            config.chunk_size, resume=resumed, parts=valid_writer.part)
+        if event_writer.rows != summary["paired:events"]:
+            raise ConfigError("Paired UMI events disagree with the correction checkpoint")
     if config.artifact_merge.enabled:
         if not source.is_dir():
             raise ConfigError("artifact_merge requires extracted Parquet fragments. Rerun extract from FASTQ.")
@@ -895,9 +932,13 @@ def correct_sample(config: TagForgeConfig, sample_name: str, resume: bool = True
         missing_annotation.sort(key=lambda row: (-row["reads_count"], row["barcode2_sequence"]))
         layout = {key[7:]: count for key, count in summary.items() if key.startswith("layout:")}
         boundary = boundary_metrics(config, summary)
+        paired = paired_metrics(config, summary)
+        if paired:
+            result_summary["paired_umi"] = paired
         write_json(stats_path, {"schema": 1, "sample": sample_name, "fields": fields,
                               **({"layout": layout} if layout else {}),
                               **({"boundary": boundary} if boundary else {}),
+                              **({"paired_umi": paired} if paired else {}),
                               "barcode_stats": stat_rows, "annotation": {
                                   "whitelist_reads": summary["barcode2_whitelist_reads"],
                                   "not_in_annotation_reads": sum(row["reads_count"] for row in missing_annotation)}})
@@ -914,6 +955,8 @@ def correct_sample(config: TagForgeConfig, sample_name: str, resume: bool = True
             executor.shutdown()
     outputs = [valid_parquet, stats_path,
                dirs["corrected"] / f"{sample_name}.barcode2_not_in_annotation.tsv.gz"] + ([trace_parquet] if config.trace_enabled else [])
+    if config.paired_umi.enabled:
+        outputs.append(_paired_path(valid_parquet))
     if config.artifact_merge.enabled:
         outputs.append(_evidence_path(valid_parquet))
     result_summary["wall_seconds"] = previous_elapsed + time.monotonic() - started

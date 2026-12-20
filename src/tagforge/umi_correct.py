@@ -596,6 +596,9 @@ def dedup_sample(config: TagForgeConfig, sample_name: str):
             logger.info("umi_artifact_merge\tmode=%s\tcandidates=%s\tmerged=%s\trecovered_reads=%s",
                         stats["mode"], stats["candidates"], stats["merged"], stats["recovered_reads"])
         pi_stats = filter_pi_seq_molecules(config, sample_name, path)
+        if config.paired_umi.enabled:
+            from .paired_umi import write_molecule_qc
+            write_molecule_qc(config, sample_name, dirs["detail"])
         logger.info("pi_seq_summary\ttotal_fb_umis=%s\tmulti_pi_ratio=%s\tmp_ratio=%s",
                     pi_stats["total_fb_umis"], pi_stats["multi_pi_ratio"], pi_stats["mp_ratio"])
         summary["wall_seconds"] = time.monotonic() - started

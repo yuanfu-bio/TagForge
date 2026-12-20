@@ -114,6 +114,8 @@ Linker 支持 Cutadapt 的 IUPAC 通配符，例如 `N` 匹配任意碱基，通
 
 同一样本含多种长度的 FB 时，可用全长白名单和 `method: variable` 识别 FB，再用 `method: relative` 按匹配边界提取两段 UMI。参见[混合长度 FB 和相对 UMI 配置](docs/mixed-fb.zh-CN.md)。
 
+双端有重叠的 PI-seq 文库可在去重前开启[双端 UMI 纠错和固定序列侵入检查](docs/paired-umi.zh-CN.md)。两项默认关闭。首次使用建议将 `umi.paired_umi` 下的 `consensus`、`structure` 都设为 `audit`，按实际文库填写锚点。
+
 PI-seq 可在 directional 去重后、rmMP 前[审查和合并单 read UMI 假分子](docs/umi-artifacts.zh-CN.md)。默认关闭，使用 `umi.artifact_merge.mode: audit` 可保留原计数并查看逐条决定。
 
 完整配置可参考[配置模板](configs/config.example.yaml)。验证配置后，运行所有已发现的样本：

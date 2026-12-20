@@ -17,13 +17,14 @@ from .fastq import paired_fastq
 from .io_utils import atomic_text, sample_dirs, write_tsv
 from .logging_utils import sample_logger
 from .layout import BOUNDARY_FIELDS, boundary_metrics, boundary_segment
-from .report_style import REPORT_CSS, DARK_CSS, THEME_JS, boundary_panel, artifact_panel
+from .report_style import REPORT_CSS, DARK_CSS, THEME_JS, boundary_panel, artifact_panel, paired_panel
 from .umi_correct import deduplicate_umis
 from .umi_artifacts import Evidence, preview_artifacts
+from .paired_umi import DETAIL_FIELDS, extraction_windows, paired_metrics
 
 
-def _quick_extract(record, segments, segment_columns=None):
-    row, runtime = _extract_record(record, segments, segment_columns)
+def _quick_extract(record, segments, segment_columns=None, windows=None):
+    row, runtime = _extract_record(record, segments, segment_columns, windows)
     sequence_stats = {
         "r1_length": len(record.r1_seq), "r2_length": len(record.r2_seq),
         "bases": len(record.r1_seq) + len(record.r2_seq),
@@ -69,6 +70,7 @@ def quick_test_sample(config: TagForgeConfig, sample_name: str, max_reads: int):
     annotation = load_fb_annotation(config)
     correctors = _build_correctors(config)
     fb = boundary_segment(config)
+    windows = extraction_windows(config)
     reasons = rejection_reasons(config)
     evidence = Evidence(config, 0) if config.artifact_merge.enabled else None
 
@@ -101,7 +103,7 @@ def quick_test_sample(config: TagForgeConfig, sample_name: str, max_reads: int):
 
     if config.threads == 1:
         extracted = (
-            _quick_extract(record, config.segments, segment_columns)
+            _quick_extract(record, config.segments, segment_columns, windows)
             for record in records
         )
         executor = None
@@ -110,7 +112,7 @@ def quick_test_sample(config: TagForgeConfig, sample_name: str, max_reads: int):
         executor = ThreadPoolExecutor(max_workers=config.threads)
         extracted = executor.map(
             _quick_extract, records, repeat(tuple(config.segments)),
-            repeat(segment_columns),
+            repeat(segment_columns), repeat(windows),
         )
         backend = "thread"
     try:
@@ -174,6 +176,8 @@ def quick_test_sample(config: TagForgeConfig, sample_name: str, max_reads: int):
                     detail.update(read_index=totals["reads"], fb_sequence=match.get("corrected_sequence", ""),
                                   fb_shift=match.get("shift_distance", "") if match.get("corrected_sequence") else "")
                     detail.update({key: match.get(key, "") for key in BOUNDARY_FIELDS})
+                    if windows:
+                        detail.update({key: match.get(key, "") for key in DETAIL_FIELDS})
                 read_qc.append(detail)
             if valid_row is not None:
                 barcode1 = valid_row[config.target_name("barcode1")]
@@ -245,6 +249,9 @@ def quick_test_sample(config: TagForgeConfig, sample_name: str, max_reads: int):
                        for reason in reasons)
     metric_rows.extend({"scope": "layout", "metric": key[7:], "value": totals[key]}
                        for key in sorted(totals) if key.startswith("layout:"))
+    paired = paired_metrics(config, totals)
+    metric_rows.extend({"scope": "paired_umi", "metric": key, "value": value}
+                       for key, value in paired.items())
     boundary = boundary_metrics(config, totals)
     metric_rows.extend({"scope": "boundary", "metric": key, "value": value}
                        for key, value in boundary.items())
@@ -282,6 +289,8 @@ def quick_test_sample(config: TagForgeConfig, sample_name: str, max_reads: int):
         fields = ["read_id", "extraction_status", "eligible", "rejection_reason"]
         if fb is not None:
             fields.extend(["read_index", "fb_sequence", "fb_shift", *BOUNDARY_FIELDS])
+        if windows:
+            fields.extend(DETAIL_FIELDS)
         write_tsv(read_qc_path, fields, read_qc)
     else:
         read_qc_path.unlink(missing_ok=True)
@@ -374,6 +383,7 @@ def quick_test_sample(config: TagForgeConfig, sample_name: str, max_reads: int):
 <div class="card"><div class="sub">Duplication</div><div class="value">{duplication:.2f}%</div></div></div>
 {warning_html}
 {boundary_panel(boundary)}
+{paired_panel(paired)}
 {artifact_panel(artifacts)}
 <div class="report-grid"><section class="panel"><h2>Segment QC</h2><div class="table-wrap"><table><tr><th>Barcode</th><th>Segment</th><th>Mode</th><th>Extracted</th><th>Linker</th><th>Final</th><th>Fixed Reads</th></tr>{''.join(segment_rows)}</table></div></section>
 <section class="panel"><h2>Quick Test Details</h2><table><tr><th>Metric</th><th>Value</th></tr>{detail_rows}</table></section></div>
@@ -393,6 +403,7 @@ def quick_test_sample(config: TagForgeConfig, sample_name: str, max_reads: int):
     return {
         "sample": sample_name, "reads": totals["reads"], "valid_rate": valid_rate,
         **({"boundary": boundary} if boundary else {}),
+        **({"paired_umi": paired} if paired else {}),
         **({"artifact_merge": artifacts} if artifacts else {}),
         "qc_status": qc_status, "qc_failures": failures, "read_qc": read_qc_path if config.quick_test_read_details else None,
         "molecules": molecules, "elapsed": elapsed, "reads_scanned": reads_scanned,

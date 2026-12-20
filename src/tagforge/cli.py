@@ -178,6 +178,11 @@ def _selected(config, requested):
 
 
 def _print_boundary_check(summary):
+    paired = summary.get("paired_umi")
+    if paired:
+        print(f"  Paired UMI ({paired['consensus']}, {paired['structure']}) "
+              f"examined={paired['examined']:,}, corrected={paired['action_correct']:,}, "
+              f"filtered={paired['action_filter']:,}")
     review = summary.get("artifact_merge")
     if review:
         print(f"  UMI artifacts ({review['mode']}): candidates={review['candidates']:,}, "

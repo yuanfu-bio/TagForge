@@ -14,6 +14,7 @@ import time
 from typing import Optional
 
 from . import __version__
+from .paired_umi import WINDOW_FIELDS, extraction_windows
 from .columnar import ParquetFragmentWriter, open_records, parquet_size, write_parquet_columns
 from .config import ConfigError, SegmentConfig, TagForgeConfig
 from .fastq import FastqError, PairedRead, _physical_position
@@ -283,6 +284,7 @@ def extract_fields(config: TagForgeConfig):
         "read_id", config.segment_column("barcode1"),
         config.segment_column("barcode2"), config.segment_column("umi"),
         *EXTRACT_TRAILING_FIELDS,
+        *(WINDOW_FIELDS if config.paired_umi.enabled else []),
     ]
 
 EXTRACTION_STATS_FIELDS = [
@@ -298,7 +300,7 @@ EXTRACTION_STATS_FIELDS = [
 ]
 
 
-def _extract_record(record, segments, segment_columns=None):
+def _extract_record(record, segments, segment_columns=None, windows=None):
     segment_columns = segment_columns or {
         "barcode1": "barcode1_segments",
         "barcode2": "barcode2_segments",
@@ -340,6 +342,8 @@ def _extract_record(record, segments, segment_columns=None):
         "status": "success" if valid else "failed",
         "failure_reason": ";".join(failures),
     }
+    if windows is not None:
+        row.update(windows.extract(record))
     return row, runtime_stats
 
 
@@ -406,7 +410,7 @@ def _count_segment(counter, segment, stat):
         counter["fixed_failed"] += int(not fixed_success)
 
 
-def _fastq_block_records(data: bytes, path, first_line: int):
+def _fastq_block_records(data: bytes, path, first_line: int, keep_qual=False):
     """Parse a block of whole FASTQ records; mirrors fastq._records validation."""
     lines = data.decode("utf-8").split("\n")
     if lines and lines[-1] == "":
@@ -425,7 +429,7 @@ def _fastq_block_records(data: bytes, path, first_line: int):
         read_id = header[1:].split()[0]
         if read_id.endswith("/1") or read_id.endswith("/2"):
             read_id = read_id[:-2]
-        records.append((read_id, seq))
+        records.append((read_id, seq, qual if keep_qual else ""))
     return records
 
 
@@ -436,20 +440,20 @@ def _extract_block(task):
     encoding all happen here so the coordinating process only moves bytes.
     """
     (index, r1_data, r2_data, first_line, r1_path, r2_path, segments, segment_columns,
-     fields, fragment, compression, compression_level) = task
-    first = _fastq_block_records(r1_data, r1_path, first_line)
-    second = _fastq_block_records(r2_data, r2_path, first_line)
+     fields, fragment, compression, compression_level, windows) = task
+    first = _fastq_block_records(r1_data, r1_path, first_line, windows is not None)
+    second = _fastq_block_records(r2_data, r2_path, first_line, windows is not None)
     if len(first) != len(second):
         raise FastqError(f"Paired FASTQ files have different record counts: {r1_path}, {r2_path}")
     segments = tuple(segments)
     counters = {segment.name: Counter() for segment in segments}
     columns = {field: [] for field in fields}
     extracted = 0
-    for (id1, seq1), (id2, seq2) in zip(first, second):
+    for (id1, seq1, q1), (id2, seq2, q2) in zip(first, second):
         if id1 != id2:
             raise FastqError(f"Read ID mismatch: R1={id1!r}, R2={id2!r}")
         row, runtime_stats = _extract_record(
-            PairedRead(id1, seq1, "", seq2, ""), segments, segment_columns)
+            PairedRead(id1, seq1, q1, seq2, q2), segments, segment_columns, windows)
         extracted += row["status"] == "success"
         for segment in segments:
             _count_segment(counters[segment.name], segment, runtime_stats[segment.name])
@@ -668,7 +672,7 @@ def extract_sample(config: TagForgeConfig, sample_name: str, resume: bool = True
             task = (
                 index, r1_data, r2_data, first_line, sample.r1, sample.r2, segments,
                 segment_columns, fields, output_writer.path / f"part-{index:08d}.parquet",
-                compression, compression_level,
+                compression, compression_level, extraction_windows(config),
             )
             future = _Done(_extract_block(task)) if executor is None else executor.submit(_extract_block, task)
             in_flight.append((future, input_fraction))
