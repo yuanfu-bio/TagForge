@@ -7,12 +7,12 @@
 - [核心原理与适用范围](method-overview.zh-CN.md)（[English](method-overview.md)）：通用机制、工程能力、应用边界及示意图。
 - [核心逻辑、详细方案与技术优势（中文长文）](TagForge_core_principle.zh-CN.md)：上文的详细版，含逐步方案与实现依据。
 - [README](../README.md)：安装、配置、命令与输出。
-- [CHANGELOG](CHANGELOG.md)：当前 2.0.0 变更。
+- [CHANGELOG](CHANGELOG.md)：当前 2.1.0 变更。
 - [MIGRATION](MIGRATION.md)：升级与结果重算约定。
-- [RELEASE_NOTES](RELEASE_NOTES.md)：2.0.0 发布说明。
-- [RELEASE_READINESS](RELEASE_READINESS.md)：发布验收清单。
+- [RELEASE_NOTES](RELEASE_NOTES.md)：2.1.0 发布说明。
+- [RELEASE_READINESS](RELEASE_READINESS.md)：2.0.0 历史验收清单。
 - [示例教程](tutorial.md)与[PI-seq fixture 说明](pi_seq_dev.md)。
-- [最终验收记录](../tests/validation/release.json)与[完整结果索引](validation.md)。
+- [2.0.0 验收记录](../tests/validation/release.json)与[完整结果索引](validation.md)。
 - [PI-seq 结构表与默认流程](piseq-layout.zh-CN.md)。
 
 ## 历史版本与设计

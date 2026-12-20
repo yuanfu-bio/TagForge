@@ -1,6 +1,6 @@
 # TagForge migration guide
 
-## Unreleased PI-seq changes
+## PI-seq changes in 2.1.0
 
 PI-seq runs can produce different molecule counts with an unchanged YAML file.
 Keep previous results and compare in a fresh output directory, starting from

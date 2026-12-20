@@ -1,3 +1,30 @@
+# TagForge 2.1.0 release notes
+
+## Highlights
+
+- Describe PI-seq libraries in a single CSV or TSV file. Preview coordinates with `tagforge show-layout` before processing reads.
+- Use a full-length FB whitelist with mixed 10 nt and 12 nt barcodes. UMI extraction follows each matched FB boundary.
+- Compatible PI-seq layouts enable paired-read correction, structure checks with a known extended linker, confidence grades and conservative 1 bp UMI indel merging. Paired evidence can resolve 1:1 assignments. All confidence grades are retained.
+- DuckDB is now the default UMI aggregation backend. Extraction and barcode correction run in parallel. Reports add PB dominance QC and a saturation PDF.
+
+## Upgrading
+
+Existing PI-seq YAML files may produce different molecule counts. Explicit settings take precedence. Set `pi_seq.optimized: false` in YAML to retain the previous opt-in behavior. The default rmMP threshold still requires **more than 80%** support.
+
+Compare results in a fresh output directory. Earlier extraction checkpoints are invalidated. Molecule rows may appear in a different order. Review the new DuckDB and matrix memory defaults before running on a memory-limited host.
+
+## Getting started
+
+Install the attached wheel with `python -m pip install 'tagforge-2.1.0-py3-none-any.whl[yaml]'` on Python 3.9 or later.
+
+```bash
+tagforge --version
+tagforge init-config --out library.tsv
+tagforge show-layout --config library.tsv
+```
+
+See the [migration guide](MIGRATION.md), [PI-seq layout guide in Chinese](piseq-layout.zh-CN.md) and [full changelog](CHANGELOG.md).
+
 # TagForge 2.0.0 release notes
 
 TagForge 2.0 stabilizes result reuse, configuration validation and data interfaces

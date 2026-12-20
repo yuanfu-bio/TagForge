@@ -1,4 +1,4 @@
-# TagForge 2.0.0
+# TagForge 2.1.0
 
 [English](README.md) | 简体中文
 
@@ -207,7 +207,7 @@ sbatch slurm_jobs/tagforge_array.slurm
 
 - [核心原理与适用范围](docs/method-overview.zh-CN.md)
 - [示例教程](docs/tutorial.md)
-- [2.0.0 发布说明](docs/RELEASE_NOTES.md)
+- [2.1.0 发布说明](docs/RELEASE_NOTES.md)
 - [升级到 2.0](docs/MIGRATION.md) — 归档旧目录结构的样本输出后，重新运行以采用新版流程。
 - [更新日志](docs/CHANGELOG.md)
 - [文档索引](docs/README.md)

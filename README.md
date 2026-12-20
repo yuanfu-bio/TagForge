@@ -1,4 +1,4 @@
-# TagForge 2.0.0
+# TagForge 2.1.0
 
 English | [简体中文](README.zh-CN.md)
 
@@ -273,7 +273,7 @@ Use `tagforge --help` or `tagforge <command> --help` for command options.
 
 - [Method overview and application scope](docs/method-overview.md)
 - [Example tutorial](docs/tutorial.md)
-- [2.0.0 release notes](docs/RELEASE_NOTES.md)
+- [2.1.0 release notes](docs/RELEASE_NOTES.md)
 - [Upgrade to 2.0](docs/MIGRATION.md) — archive old-layout sample outputs and rerun to adopt the new workflow.
 - [Changelog](docs/CHANGELOG.md)
 - [Documentation index](docs/README.md)

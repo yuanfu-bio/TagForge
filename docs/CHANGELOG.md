@@ -4,7 +4,7 @@ Major releases may change configuration and result contracts; minor and patch
 releases contain compatible features and fixes. Package metadata, CLI and logs
 use the version declared in `tagforge.__version__`.
 
-## Unreleased
+## 2.1.0 — 2026-12-20
 
 - PI-seq now accepts a [CSV or TSV layout](piseq-layout.zh-CN.md) directly
   or through `library.layout` in YAML. Preview coordinates with `show-layout`.
@@ -14,7 +14,7 @@ use the version declared in `tagforge.__version__`.
   filtering with a known extended linker, directional tie resolution,
   molecule confidence grades and conservative 1 bp UMI indel merging.
   Paired evidence can resolve 1:1 assignments. Existing explicit options take
-  precedence. See the [migration guide](MIGRATION.md#unreleased-pi-seq-changes)
+  precedence. See the [migration guide](MIGRATION.md#pi-seq-changes-in-210)
   before comparing molecule counts across versions.
 - Update the installed CLI checks for CSV and TSV previews, remove the retired
   `downsample.repeats` option from the smoke test and check current batch
