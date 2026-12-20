@@ -12,15 +12,27 @@ def artifact_panel(metrics):
         f"<tr><td>{escape(key.replace('_', ' ').capitalize())}</td><td>{int(n):,}</td></tr>"
         for key, n in sorted(metrics["decisions"].items())
     )
+    breakdown = ""
+    if "eligible_by_type" in metrics:
+        kinds = "".join(
+            f"<tr><td>{escape(k.replace('_', ' ').upper())}</td><td>{n:,}</td>"
+            f"<td>{metrics['eligible_by_type'][k]:,}</td></tr>"
+            for k, n in metrics["event_types"].items()
+        )
+        breakdown = (
+            f'<p>Eligible 1:1 assignments · {metrics["one_to_one_candidates"]:,}</p>'
+            '<table><tr><th>1 bp event</th><th>Observed</th><th>Eligible</th></tr>'
+            + kinds + '</table>'
+        )
     return (
         '<section class="panel"><h2>UMI artifact review</h2>'
         f'<p>Mode <code>{escape(metrics["mode"])}</code> · {metrics["events"]:,} observations'
         f' · {metrics["candidates"]:,} eligible · {metrics["merged"]:,} merged'
-        f' · {metrics["recovered_reads"]:,} filtered reads recovered</p>'
+        f' · {metrics["recovered_reads"]:,} reads recovered</p>'
         f'<p class="sub">Before multi-PB filtering, molecules changed from {metrics["molecules_before"]:,}'
         f' to {metrics["molecules_after"]:,}. Supporting reads changed from {metrics["reads_before"]:,}'
         f' to {metrics["reads_after"]:,}.</p>'
-        '<table><tr><th>Proposed action or reason held</th><th>Observations</th></tr>'
+        + breakdown + '<table><tr><th>Proposed action or reason held</th><th>Observations</th></tr>'
         + rows + '</table></section>'
     )
 

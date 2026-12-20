@@ -604,7 +604,8 @@ def dedup_sample(config: TagForgeConfig, sample_name: str):
                 from .umi_confidence import choose_representatives
                 choose_representatives(config, sample_name, path, molecule_fields(config), Path(tmp))
             if config.artifact_merge.enabled:
-                stats = process_artifacts(config, sample_name, path, molecule_fields(config))
+                stats = process_artifacts(config, sample_name, path, molecule_fields(config),
+                                          Path(tmp) / "choices" if config.confidence.enabled else None)
                 summary["artifact_merge"] = stats
                 summary["molecules"] = stats["molecules_after"]
                 summary["duplicates"] = stats["reads_after"] - stats["molecules_after"]

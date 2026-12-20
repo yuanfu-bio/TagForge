@@ -543,6 +543,12 @@ def evaluate_extracted_read(row, config, correctors, annotation, counters, summa
         summary["failure_annotation_missing"] += 1
     elif not umi_valid:
         summary["failure_umi_invalid"] += 1
+        # A short left prefix cannot enter directional clustering. Preserve its
+        # actual bases for a possible later assignment to an existing molecule.
+        if evidence is not None and evidence.paired:
+            evidence.short_left(values["barcode1"], fb_name, first_window,
+                                umi_values[evidence.right.name], corrections[evidence.fb.name],
+                                boundary, row, source_index or summary["total_reads"])
     else:
         # Count once per read after ordinary QC, before any opt-in boundary filtering.
         if boundary is not None:
@@ -552,6 +558,7 @@ def evaluate_extracted_read(row, config, correctors, annotation, counters, summa
                 summary[f"boundary:gap_{boundary.gap}nt"] += 1
         index = source_index or summary["total_reads"]
         paired_corrected = False
+        support = None
         if config.paired_umi.enabled and not boundary.rejected:
             fb = boundary_segment(config)
             decision = check_pair(config, row, corrections[fb.name], boundary, umi, summary)
@@ -565,9 +572,11 @@ def evaluate_extracted_read(row, config, correctors, annotation, counters, summa
             if decision["paired_action"] == "correct":
                 umi = decision["mate_umi"]
                 paired_corrected = True
+            if config.confidence.enabled or (evidence is not None and evidence.paired):
+                support = read_support(config.confidence, row, fb, values["barcode2"], boundary, decision)
         if evidence is not None:
             evidence.add(values["barcode1"], fb_name, umi, first_window, corrections[evidence.fb.name],
-                         boundary, row["read_id"], index, paired_corrected)
+                         boundary, row, index, paired_corrected, support)
         if boundary is not None and boundary.rejected:
             summary["failure_boundary_invalid"] += 1
             return None, trace_rows
@@ -579,7 +588,7 @@ def evaluate_extracted_read(row, config, correctors, annotation, counters, summa
             config.target_name("umi"): umi, "correction_summary": "valid",
         }
         if config.confidence.enabled:
-            result.update(read_support(config.confidence, row, fb, values["barcode2"], boundary, decision))
+            result.update(support)
         return result, trace_rows
     return None, trace_rows
 

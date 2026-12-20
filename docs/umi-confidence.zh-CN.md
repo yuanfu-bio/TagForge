@@ -55,6 +55,8 @@ umi:
 |`.molecule_confidence.parquet`|与 rmMP 后五列表按 PB、FB 名和 corrected_umi 一一对应。含两种等级、原始支持计数、代表支持计数（`rep_*`）、更换标记、歧义、链式合并和可能的扩增变体。|
 |`.molecule_confidence_qc.tsv`|rmMP 前后并列数、推荐数、更换数、歧义数、变体数、链式合并数和最终等级计数。HTML 和 Excel 报告同步汇总。|
 
+`indel_type` 记录四种 1 bp 变化，`indel_action` 区分合并与找回。找回的 UMI1 缺失记录保留实测短序列（8 + FB + 8 的设计中为 15 nt），仅最终 `corrected_umi` 指向已有全长主分子。分子表的 `recovered_reads` 统计找回数。归入的支持不增加主 UMI 的 `rep_*` 票数。
+
 `directional_parent`、`directional_hops` 从原代表计算。`representative_distance` 为到实际使用的簇代表的 Hamming 距离。`variable_sites` 从 0 编号，按 UMI1 拼接 UMI2 计。`site_votes` 只用于有多个原始 UMI 的簇。单个原始 UMI 的簇用 `selection_reason=singleton`，它可以有多条 reads。
 
 例如对启用后的结果做敏感性分析，可用 DuckDB 查询。筛选在 rmMP 后进行，不重新分配 PB。若下游需要 binary 矩阵，先选分子，再按 PB × FB 去重并重新判断 PB 是否检出至少两种不同的 FB。

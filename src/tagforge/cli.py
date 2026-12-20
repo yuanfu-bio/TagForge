@@ -186,6 +186,7 @@ def _print_boundary_check(summary):
     review = summary.get("artifact_merge")
     if review:
         print(f"  UMI artifacts ({review['mode']}): candidates={review['candidates']:,}, "
+              f"1:1={review.get('one_to_one_candidates', 0):,}, "
               f"merged={review['merged']:,}, recovered={review['recovered_reads']:,}")
     check = summary.get("boundary")
     if check:

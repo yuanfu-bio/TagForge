@@ -1,5 +1,6 @@
 """Paired UMIs, independent insert evidence and interactions with the residual indel pass."""
 import json
+from dataclasses import replace
 import unittest
 from collections import Counter
 from pathlib import Path
@@ -184,6 +185,7 @@ class PairedTests(unittest.TestCase):
         self.inputs([pair(CLEAN), pair(CLEAN), pair(ERROR, CLEAN, [0, 21]),
                      pair(U1 + FB12 + U2[1:] + EXT), pair(SHORT)])
         cfg = self.config(artifact="conservative")
+        cfg.artifact_merge = replace(cfg.artifact_merge, min_parent_reads=3)
         cfg.trace_enabled = False
         for step in ("extract", "correct", "dedup"):
             run_step(cfg, "example", step)

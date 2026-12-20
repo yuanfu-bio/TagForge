@@ -191,7 +191,7 @@ def _stage_settings(config, step):
         if config.paired_umi.enabled:
             settings["paired_umi"] = asdict(config.paired_umi)
         if config.artifact_merge.enabled:
-            settings["umi_evidence"] = 1
+            settings["umi_evidence"] = {"version": 2, "high_q": config.confidence.high_q}
         if any(s.window for s in config.segments):
             settings["layout"] = [{"name": s.name, "method": s.method, "window": list(s.window),
                                    "anchor": s.anchor, "offset": s.offset, "length": s.length,
@@ -203,7 +203,7 @@ def _stage_settings(config, step):
     if step == "dedup":
         return {"names": names, "method": config.umi_method, "distance": config.umi_max_distance,
             **({"artifact_merge": asdict(config.artifact_merge)} if config.artifact_merge.enabled else {}),
-            **({"confidence": asdict(config.confidence), "assignment_schema": 2} if config.confidence.enabled else {}),
+            **({"confidence": asdict(config.confidence), "assignment_schema": 3} if config.confidence.enabled else {}),
             **({"umi_composition": [[s.name, s.length] for s in config.segments if s.target == "umi"]}
                if config.paired_umi.enabled else {}),
             "max_group_umis": config.umi_max_group_umis, "max_component_umis": config.umi_max_component_umis,

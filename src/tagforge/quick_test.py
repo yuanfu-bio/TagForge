@@ -200,15 +200,17 @@ def quick_test_sample(config: TagForgeConfig, sample_name: str, max_reads: int):
     preview = []
     for (pb, feature), counts in umi_groups.items():
         assignments = deduplicate_umis(dict(counts), config.umi_method, config.umi_max_distance)
+        risky = set()
         if config.confidence.enabled:
             from .umi_confidence import preview_representatives
-            preview_representatives(config, assignments, support_by_group[(pb, feature)])
+            risky = preview_representatives(config, assignments, support_by_group[(pb, feature)])
         molecules += len(set(assignments.values()))
         if evidence is not None:
             support = Counter()
             for umi, n in counts.items():
                 support[assignments[umi]] += n
-            preview.extend((pb, feature, umi, support[umi], raw)
+            preview.extend((pb, feature, umi, support[umi], raw,
+                            umi in risky if config.confidence.enabled else raw > 1)
                            for umi, raw in Counter(assignments.values()).items())
     artifacts = preview_artifacts(config, evidence, preview) if evidence is not None else {}
     if artifacts:

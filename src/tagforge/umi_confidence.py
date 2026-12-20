@@ -13,7 +13,7 @@ SUPPORT_FIELDS = ["umi_source", "umi_structure", "umi_high", "umi_qmask",
                   "umi_r1_qual", "umi_r2_qual"]
 OUTPUTS = ("umi_assignment.parquet", "molecule_confidence.parquet", "molecule_confidence_qc.tsv")
 _DECISIONS = ["pb", "fb", "u", "original", "preferred", "chosen", "reason", "ambiguous",
-              "possible_pcr", "variable_sites", "votes", "tied", "parent", "hops"]
+              "possible_pcr", "variable_sites", "votes", "tied", "parent", "hops", "parent_risk"]
 
 
 def read_support(opts, row, fb, sequence, boundary, decision):
@@ -68,7 +68,9 @@ def _rank(original, observations, mode):
     """Rank members of one actual directional family, never neighboring families."""
     total, paired, normal = Counter(), Counter(), Counter()
     masks = defaultdict(Counter)
+    conflict = False
     for u, kind, state, mask in observations:
+        conflict |= kind == "conflict"
         total[u] += 1
         if kind == "agree":
             paired[u] += 1
@@ -98,7 +100,10 @@ def _rank(original, observations, mode):
         reason = "unresolved_tie"
     preferred = original if original in best else min(best)
     chosen = preferred if mode == "apply" else original
-    return dict(original=original, preferred=preferred, chosen=chosen, reason=reason, paths=_paths(original, total),
+    paths = _paths(original, total)
+    parent_risk = conflict or ambiguous or any(hops > 1 for _, hops in paths.values())
+    return dict(original=original, preferred=preferred, chosen=chosen, reason=reason, paths=paths,
+                parent_risk=parent_risk,
                 ambiguous=ambiguous, possible_pcr=strong > 1,
                 variable_sites=",".join(map(str, sites)), votes=votes, tied=tied)
 
@@ -106,14 +111,18 @@ def _rank(original, observations, mode):
 def preview_representatives(config, assignments, observations):
     """Use the same evidence rules on the quick-test prefix."""
     families = defaultdict(list)
+    risky = set()
     for u, representative in assignments.items():
         families[representative].append(u)
     for root, members in families.items():
         if len(members) < 2:
             continue
         result = _rank(root, ((u, *r) for u in members for r in observations[u]), config.confidence.mode)
+        if result["parent_risk"]:
+            risky.add(result["chosen"])
         for u in members:
             assignments[u] = result["chosen"]
+    return risky
 
 
 def _view(db, name, source):
@@ -193,10 +202,10 @@ def _exports(db, config, name, path):
 def _assignments(db, config, directory, sample, scratch):
     _valid(db, config, sample)
     _view(db, "choices", scratch / "choices")
-    db.execute("CREATE TEMP TABLE edits(pb VARCHAR, fb VARCHAR, u VARCHAR, parent VARCHAR, kind VARCHAR)")
+    db.execute("CREATE TEMP TABLE edits(pb VARCHAR, fb VARCHAR, u VARCHAR, parent VARCHAR, kind VARCHAR, event VARCHAR)")
     if config.artifact_merge.mode == "conservative":
         # Use only applied indel decisions. A recovered read was absent from valid_reads.
-        db.execute("""INSERT INTO edits SELECT pb,fb,child_umi,parent_umi,decision
+        db.execute("""INSERT INTO edits SELECT pb,fb,child_umi,parent_umi,decision,kind
                     FROM read_csv(?,delim='\t',header=true,all_varchar=true,compression='gzip')
                     WHERE applied='yes'""", [str(directory / f"{sample}.umi_artifacts.tsv.gz")])
     db.execute("""CREATE TEMP TABLE raw AS
@@ -223,7 +232,7 @@ def _assignments(db, config, directory, sample, scratch):
                  coalesce(c.variable_sites,'') AS variable_sites, coalesce(c.votes::BIGINT,0) AS site_votes
           FROM raw r LEFT JOIN choices c USING(pb,fb,u)
         )
-        SELECT s.*,coalesce(e.parent,s.cluster_umi) AS final_umi, e.kind AS indel_action,
+        SELECT s.*,coalesce(e.parent,s.cluster_umi) AS final_umi, e.kind AS indel_action, e.event AS indel_type,
                hamming(s.u,s.directional_umi) AS directional_distance,
                hamming(s.u,s.cluster_umi) AS representative_distance
         FROM selected s LEFT JOIN edits e ON s.pb=e.pb AND s.fb=e.fb AND s.cluster_umi=e.u""")
@@ -254,6 +263,7 @@ def _families(db):
             bool_or(representative_ambiguous) AS representative_ambiguous,
             bool_or(possible_pcr_variant) AS possible_pcr_variant,
             bool_or(indel_action IS NOT NULL) AS indel_merged,
+            countif(indel_action='recover')::BIGINT AS recovered_reads,
             bool_or(directional_hops>1) AS transitive_merge,
             max(directional_hops) AS max_directional_hops,
             max(directional_distance) AS max_directional_distance,

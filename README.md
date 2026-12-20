@@ -161,7 +161,10 @@ The default is `off`. All grades are retained after rmMP.
 For PI-seq, the optional [UMI artifact review](docs/umi-artifacts.zh-CN.md)
 checks residual single-read insertions and deletions after directional
 clustering and before multi-PB filtering. Start with `umi.artifact_merge.mode: audit`
-to inspect decisions while preserving molecule counts.
+to inspect decisions while preserving molecule counts. With paired consensus
+enabled, `min_parent_reads: 1` permits 1:1 assignments supported by both mates
+for a 1 bp insertion or deletion in either UMI. Set the artifact mode to
+`conservative` to apply them. Short UMI1 reads can only support existing molecules.
 
 See the [configuration template](configs/config.example.yaml) for a complete
 working example. Validate your configuration, then run all discovered samples:

@@ -11,8 +11,8 @@ from .layout import boundary_segment
 
 
 EVIDENCE_FIELDS = ["pb", "fb", "umi", "kind", "accepted", "observed", "fb_sequence",
-                   "read_id", "source_row"]
-EVENTS = ("umi1_insertion", "umi2_insertion", "umi2_deletion")
+                   "read_id", "source_row", "pair_support", "linker_held"]
+EVENTS = ("umi1_insertion", "umi1_deletion", "umi2_insertion", "umi2_deletion")
 
 
 def validate_layout(config):
@@ -30,22 +30,38 @@ def validate_layout(config):
 
 
 class Evidence:
-    """One row per read passing ordinary QC, including records held out by linker policy."""
+    """Per-read evidence, including short UMI1 observations outside valid_reads."""
 
     def __init__(self, config, part):
         self.fb = boundary_segment(config)
         self.left, self.right = (s for s in config.segments if s.target == "umi")
+        self.paired = config.paired_umi.consensus != "off"
         self.part = part
         self.columns = {k: [] for k in EVIDENCE_FIELDS}
 
-    def add(self, pb, fb, umi, first_window, hit, boundary, read_id, row, paired_corrected=False):
+    def short_left(self, pb, fb, first_window, right, hit, boundary, row, index):
+        """Store exactly L-1 left bases plus R right bases, never a padded UMI."""
+        if (hit.shift_distance != -1 or hit.mismatch_distance != 0
+                or boundary.status != "shifted" or len(right) != self.right.length):
+            return
+        prefix = first_window[:self.left.length - 1]
+        if len(prefix) != self.left.length - 1 or set(prefix + right) - set("ACGT"):
+            return
+        self._record(pb, fb, prefix + right, "umi1_deletion", prefix, hit, boundary,
+                     row, index, accepted=False)
+
+    def add(self, pb, fb, umi, first_window, hit, boundary, row, index, paired_corrected, support):
         kind = "other"
         observed = ""
+        pair = ""
         if hit.mismatch_distance == 0:
             if boundary.status == "normal":
                 kind = "paired_corrected" if paired_corrected else "clean"
+                if support and support["umi_source"] == "conflict":
+                    pair = "conflict"
+                elif support and support["umi_high"] == "1":
+                    pair = "high"
             elif hit.shift_distance == 1 and boundary.status == "shifted":
-                # The first UMI starts at read base zero. Keep the complete observed prefix.
                 observed = first_window[:self.left.length + 1]
                 kind = "umi1_insertion"
             elif hit.shift_distance == 0 and boundary.gap in (self.right.length - 1, self.right.length + 1):
@@ -54,10 +70,22 @@ class Evidence:
                 kind = "umi2_insertion" if boundary.gap > self.right.length else "umi2_deletion"
         if kind in EVENTS and set(observed) - set("ACGT"):
             kind = "other"
+        self._record(pb, fb, umi, kind, observed, hit, boundary, row, index, not boundary.rejected, pair)
+
+    def _record(self, pb, fb, umi, kind, observed, hit, boundary, row, index, accepted, pair=""):
         candidate = kind in EVENTS
-        values = (pb, fb, umi, kind, "no" if boundary.rejected else "yes",
+        if candidate and self.paired:
+            # Check the actual insert including the displaced linker on both mates.
+            stop = (self.fb.start + hit.shift_distance + len(hit.corrected_sequence)
+                    + boundary.gap + len(self.fb.downstream_linker))
+            insert = row["r2_bases"][:stop]
+            if (row["mate_status"] == "unique" and len(insert) == stop
+                    and row["mate_bases"].startswith(insert)):
+                pair = "confirmed"
+        values = (pb, fb, umi, kind, "yes" if accepted else "no",
                   observed if candidate else "", hit.corrected_sequence if candidate else "",
-                  read_id if candidate else "", f"{self.part}/{row}" if candidate else "")
+                  row["read_id"] if candidate else "", f"{self.part}/{index}" if candidate else "",
+                  pair, "yes" if boundary.rejected else "no")
         for key, value in zip(EVIDENCE_FIELDS, values):
             self.columns[key].append(value)
 
@@ -70,8 +98,10 @@ def _review(db, config):
     """Query the pre-merge snapshot once. No decision depends on another merge."""
     options = config.artifact_merge
     left, right = (s.length for s in config.segments if s.target == "umi")
-    db.execute("CREATE TEMP TABLE events AS SELECT * FROM evidence WHERE kind IN (?, ?, ?)", list(EVENTS))
-    # A deletion in UMI2 has at most 4 * L completions. Insertions have at most
+    if not set(EVIDENCE_FIELDS) <= set(db.table("evidence").columns):
+        raise ConfigError("Missing paired indel evidence. Rerun barcode correction with artifact_merge enabled.")
+    db.execute("CREATE TEMP TABLE events AS SELECT * FROM evidence WHERE kind IN (?, ?, ?, ?)", list(EVENTS))
+    # A deletion in either UMI has at most 4 * L completions. Insertions have at most
     # L + 1 possible parents. Deduplicate homopolymer alignments by parent UMI.
     db.execute(f"""
         CREATE TEMP TABLE links AS
@@ -84,12 +114,14 @@ def _review(db, config):
             WHERE kind IN ('umi1_insertion','umi2_insertion') AND i < length(observed)
             UNION ALL
             SELECT source_row, pb, fb, umi,
-                   left(umi, {left}) || left(observed, i) || base || substr(observed, i+1)
-            FROM events CROSS JOIN range({right}) AS positions(i)
+                   CASE WHEN kind = 'umi1_deletion'
+                   THEN left(observed, i) || base || substr(observed, i+1) || right(umi, {right})
+                   ELSE left(umi, {left}) || left(observed, i) || base || substr(observed, i+1) END AS candidate
+            FROM events CROSS JOIN range({max(left, right)}) AS positions(i)
             CROSS JOIN (VALUES ('A'), ('C'), ('G'), ('T')) AS bases(base)
-            WHERE kind='umi2_deletion'
+            WHERE kind IN ('umi1_deletion','umi2_deletion') AND i <= length(observed)
         )
-        SELECT DISTINCT v.source_row, v.fb, m.umi AS parent, m.n AS parent_reads
+        SELECT DISTINCT v.source_row, v.fb, m.umi AS parent, m.n AS parent_reads, m.risky AS risky
         FROM variants v JOIN molecules m ON v.pb=m.pb AND v.fb=m.fb AND v.candidate=m.umi
         WHERE v.umi<>m.umi
     """)
@@ -99,7 +131,9 @@ def _review(db, config):
         CREATE TEMP TABLE support AS
         WITH wanted AS (SELECT fb, umi FROM events UNION SELECT fb, parent FROM links),
         by_pb AS (
-            SELECT pb, fb, umi, count(*) AS raw_n, countif(kind='clean' AND accepted='yes') AS clean_n
+            SELECT pb, fb, umi, count(*) AS raw_n, countif(kind='clean' AND accepted='yes') AS clean_n,
+                   countif(kind='clean' AND accepted='yes' AND pair_support='high') AS high_n,
+                   countif(pair_support='conflict') AS conflicts
             FROM evidence SEMI JOIN wanted USING(fb, umi) GROUP BY pb, fb, umi
         )
         SELECT *, count(*) OVER (PARTITION BY fb, umi) AS pbs FROM by_pb
@@ -107,7 +141,7 @@ def _review(db, config):
     db.execute("""
         CREATE TEMP TABLE decisions AS
         WITH parents AS (
-            SELECT source_row, count(*) AS choices, min(parent) AS parent, min(parent_reads) AS parent_reads
+            SELECT source_row, count(*) AS choices, min(parent) AS parent, min(parent_reads) AS parent_reads, bool_or(risky) AS risky
             FROM links GROUP BY source_row
         )
         SELECT e.*, coalesce(p.choices,0) AS choices,
@@ -115,6 +149,7 @@ def _review(db, config):
                coalesce(m.n,0) AS child_reads, s.raw_n AS child_observations,
                IF(p.choices=1,p.parent_reads,NULL) AS parent_reads,
                t.clean_n AS clean_parent_reads, s.pbs AS child_pbs, t.pbs AS parent_pbs,
+               t.high_n AS paired_parent_reads,
                CASE
                    WHEN s.raw_n<>1 THEN 'not_singleton'
                    WHEN e.accepted='yes' AND m.n IS NULL THEN 'already_clustered'
@@ -123,7 +158,11 @@ def _review(db, config):
                    WHEN p.choices<>1 THEN 'multiple_parents'
                    WHEN s.pbs>1 OR t.pbs>1 THEN 'multi_pb'
                    WHEN t.clean_n IS NULL OR t.clean_n<? THEN 'insufficient_clean_reads'
-                   WHEN e.accepted='no' AND NOT ? THEN 'filtered_held'
+                   WHEN (t.clean_n<3 OR e.kind='umi1_deletion') AND e.pair_support<>'confirmed'
+                       THEN 'child_unconfirmed'
+                   WHEN t.clean_n<3 AND (t.high_n=0 OR t.conflicts>0 OR p.risky)
+                       THEN 'weak_parent_evidence'
+                   WHEN e.linker_held='yes' AND NOT ? THEN 'filtered_held'
                    WHEN e.accepted='no' THEN 'recover'
                    ELSE 'merge'
                END AS decision
@@ -135,6 +174,10 @@ def _review(db, config):
     """, [options.min_parent_reads, options.recover_filtered])
     reasons = dict(db.execute("SELECT decision, count(*) FROM decisions GROUP BY decision").fetchall())
     kinds = dict(db.execute("SELECT kind, count(*) FROM events GROUP BY kind").fetchall())
+    eligible = dict(db.execute("""SELECT kind,count(*) FROM decisions
+        WHERE decision IN ('merge','recover') GROUP BY kind""").fetchall())
+    low, one = db.execute("""SELECT countif(clean_parent_reads<3),countif(parent_reads=1)
+        FROM decisions WHERE decision IN ('merge','recover')""").fetchone()
     before, reads, raw = db.execute(
         "SELECT count(*),coalesce(sum(n),0),coalesce(sum(n_raw),0) FROM molecules").fetchone()
     accepted, held = db.execute(
@@ -147,7 +190,9 @@ def _review(db, config):
     return {
         "mode": options.mode, "min_parent_reads": options.min_parent_reads,
         "recover_filtered": options.recover_filtered, "events": sum(kinds.values()),
-        "event_types": kinds, "decisions": reasons,
+        "event_types": {k: kinds.get(k, 0) for k in EVENTS}, "decisions": reasons,
+        "eligible_by_type": {k: eligible.get(k, 0) for k in EVENTS},
+        "low_support_candidates": low or 0, "one_to_one_candidates": one or 0,
         "candidates": reasons.get("merge", 0) + reasons.get("recover", 0),
         "merged": merged, "recovered_reads": recovered, "held_out_reads": held or 0,
         "molecules_before": before, "molecules_after": before - merged,
@@ -160,7 +205,8 @@ def _write_decisions(db, path, stats):
     cursor = db.execute("""
         SELECT source_row, read_id, pb, fb, fb_sequence, kind, observed, accepted,
                umi AS child_umi, child_reads, child_observations, choices, parent AS parent_umi,
-               parent_reads, clean_parent_reads, child_pbs, parent_pbs, decision,
+               parent_reads, clean_parent_reads, child_pbs, parent_pbs,
+               pair_support AS child_pair_support, paired_parent_reads, linker_held, decision,
                CASE WHEN decision IN ('merge','recover') AND ? THEN 'yes' ELSE 'no' END AS applied
         FROM decisions ORDER BY pb, fb, umi, source_row
     """, [stats["mode"] == "conservative"])
@@ -219,7 +265,7 @@ def _connect(config, scratch):
     return db
 
 
-def process_artifacts(config, sample, source, fields):
+def process_artifacts(config, sample, source, fields, choices=None):
     """Shared by the three aggregation backends before the first cross-PB decision."""
     dirs = sample_dirs(config.output_dir, sample)
     evidence = dirs["corrected"] / f"{sample}.umi_evidence.parquet"
@@ -230,9 +276,18 @@ def process_artifacts(config, sample, source, fields):
         with _connect(config, scratch) as db:
             db.read_parquet(paths).create_view("evidence")
             db.read_parquet(mol_paths).create_view("directional")
-            db.execute(f"""CREATE TEMP VIEW molecules AS SELECT {_identifier(fields[0])} AS pb,
+            db.execute(f"""CREATE TEMP VIEW clusters AS SELECT {_identifier(fields[0])} AS pb,
                         {_identifier(fields[1])} AS fb, corrected_umi AS umi, reads_count AS n,
                         raw_umi_count AS n_raw FROM directional""")
+            if choices is not None:
+                db.read_parquet([str(p) for p in parquet_files(choices)]).create_view("choices")
+                db.execute("""CREATE TEMP VIEW molecules AS
+                    SELECT m.*, coalesce(c.risky, m.n_raw>1) AS risky FROM clusters m LEFT JOIN
+                    (SELECT pb,fb,chosen AS umi,parent_risk::BOOLEAN AS risky FROM choices WHERE u=chosen) c
+                    USING(pb,fb,umi)""")
+            else:
+                # Without the directional trace, do not promote weak multi-UMI families.
+                db.execute("CREATE TEMP VIEW molecules AS SELECT *, n_raw>1 AS risky FROM clusters")
             stats = _review(db, config)
             _write_decisions(db, dirs["detail"] / f"{sample}.umi_artifacts.tsv.gz", stats)
             if stats["merged"] or stats["recovered_reads"]:
@@ -246,8 +301,9 @@ def preview_artifacts(config, evidence, rows):
     import pyarrow as pa
     with tempfile.TemporaryDirectory() as tmp, _connect(config, Path(tmp)) as db:
         db.register("evidence", pa.table({k: pa.array(v, type=pa.string()) for k, v in evidence.columns.items()}))
-        fields = ["pb", "fb", "umi", "n", "n_raw"]
+        fields = {"pb": pa.string(), "fb": pa.string(), "umi": pa.string(),
+                  "n": pa.int64(), "n_raw": pa.int64(), "risky": pa.bool_()}
         db.register("molecules", pa.table({
-            key: pa.array([row[i] for row in rows], type=pa.string() if i < 3 else pa.int64())
-            for i, key in enumerate(fields)}))
+            key: pa.array([row[i] for row in rows], type=dtype)
+            for i, (key, dtype) in enumerate(fields.items())}))
         return _review(db, config)

@@ -345,7 +345,7 @@ def _paired_umi_config(raw):
     return cfg
 
 
-def _artifact_merge_config(raw):
+def _artifact_merge_config(raw, paired):
     sections = [raw.get(key) for key in ("umi", "correction_umi")]
     entries = [s["artifact_merge"] for s in sections if isinstance(s, dict) and "artifact_merge" in s]
     if not entries:
@@ -360,9 +360,13 @@ def _artifact_merge_config(raw):
         mode = "off"
     if mode not in ("off", "audit", "conservative"):
         raise ConfigError("artifact_merge.mode must be off, audit or conservative")
-    support = _integer(options.get("min_parent_reads", 3), "artifact_merge.min_parent_reads")
-    if support < 3:
-        raise ConfigError("artifact_merge.min_parent_reads must be >= 3")
+    # Preserve the single-end guard. Only paired evidence can break a 1:1 tie.
+    minimum = 1 if paired.consensus != "off" else 3
+    support = _integer(options.get("min_parent_reads", minimum), "artifact_merge.min_parent_reads")
+    if support < 1:
+        raise ConfigError("artifact_merge.min_parent_reads must be >= 1")
+    if support < minimum:
+        raise ConfigError("artifact_merge.min_parent_reads below 3 requires paired_umi.consensus audit or correct")
     for key in ("max_child_reads", "max_indel"):
         if _integer(options.get(key, 1), f"artifact_merge.{key}") != 1:
             raise ConfigError(f"artifact_merge.{key} currently supports only 1")
@@ -929,6 +933,7 @@ def load_config(config_path: str | Path, check_files: bool = True) -> TagForgeCo
     if matrix_memory_mb < 32:
         raise ConfigError("performance.matrix_memory_mb must be >= 32")
     _warn_if_memory_exceeds_host(umi_duckdb_memory_mb=umi_duckdb_memory_mb, matrix_memory_mb=matrix_memory_mb)
+    paired = _paired_umi_config(raw)
     config = TagForgeConfig(
         path=path, workdir=workdir, output_dir=output_dir, samples=samples, segments=segments,
         fb_info=fb_info, barcode2_sequence_only=barcode2_sequence_only,
@@ -936,8 +941,8 @@ def load_config(config_path: str | Path, check_files: bool = True) -> TagForgeCo
         fb_sequence_column=str(ann.get("sequence_column", "sequence")),
         fb_name_column=str(ann.get("name_column", "antibody_name")),
         allow_duplicate_names=_as_bool(ann.get("allow_duplicate_names", False)),
-        artifact_merge=_artifact_merge_config(raw),
-        paired_umi=_paired_umi_config(raw),
+        artifact_merge=_artifact_merge_config(raw, paired),
+        paired_umi=paired,
         confidence=_confidence_config(raw),
         umi_method=method, umi_max_distance=umi_max_distance,
         downsample_enabled=_as_bool(ds.get("enabled", True)), downsample_ratios=sorted(set(ratios)),

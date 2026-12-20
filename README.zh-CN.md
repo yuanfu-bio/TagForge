@@ -118,7 +118,7 @@ Linker 支持 Cutadapt 的 IUPAC 通配符，例如 `N` 匹配任意碱基，通
 
 双端检查开启后，可用 [directional 代表 UMI 选择和分子可信度分级](docs/umi-confidence.zh-CN.md)复核低丰度合并。将 `umi.confidence.mode` 设为 `audit` 查看建议，设为 `apply` 使用推荐代表。默认关闭，启用后保留所有通过 rmMP 的分子。
 
-PI-seq 可在 directional 去重后、rmMP 前[审查和合并单 read UMI 假分子](docs/umi-artifacts.zh-CN.md)。默认关闭，使用 `umi.artifact_merge.mode: audit` 可保留原计数并查看逐条决定。
+PI-seq 可在 directional 去重后、rmMP 前[审查和合并单 read UMI 假分子](docs/umi-artifacts.zh-CN.md)。默认关闭，使用 `umi.artifact_merge.mode: audit` 可保留原计数并查看逐条决定。启用双端一致性检查后，设 `min_parent_reads: 1` 即可审查两段 UMI 各自的 1 bp 插入和缺失，允许有双端证据的 1∶1 归并。设 `artifact_merge.mode` 为 `conservative` 执行归并。短 UMI1 仅用于找回已有分子的支持。
 
 完整配置可参考[配置模板](configs/config.example.yaml)。验证配置后，运行所有已发现的样本：
 
