@@ -142,6 +142,12 @@ that spacer outside the extracted barcode. With repeated linker hits,
 `linker_strategy: length_position` selects the configured barcode length and
 then proximity to its 0-based `start`.
 
+For mixed full-length feature barcodes, set the single `barcode2` segment to
+`method: variable` with `length: auto`. A UMI with `method: relative` can
+refer to the matched `FB.start` or `FB.end` on the same read. See the
+[8 + variable FB + 8 example](docs/mixed-fb.zh-CN.md) for the whitelist,
+panel and downstream linker settings.
+
 See the [configuration template](configs/config.example.yaml) for a complete
 working example. Validate your configuration, then run all discovered samples:
 

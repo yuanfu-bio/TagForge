@@ -8,15 +8,16 @@ from concurrent.futures import ThreadPoolExecutor
 from itertools import islice, repeat
 
 from . import __version__
-from .barcode_correct import (WhitelistCorrector, load_fb_annotation, load_whitelist,
-                              evaluate_extracted_read, REJECTION_REASONS)
+from .barcode_correct import (_build_correctors, load_fb_annotation,
+                              evaluate_extracted_read, rejection_reasons)
 from .config import ConfigError, TagForgeConfig
 from .external_tools import check_external_tools
 from .extract import _extract_record, decode_method_payload, decode_segment_payload
 from .fastq import paired_fastq
 from .io_utils import atomic_text, sample_dirs, write_tsv
 from .logging_utils import sample_logger
-from .report_style import REPORT_CSS, DARK_CSS, THEME_JS
+from .layout import BOUNDARY_FIELDS, boundary_metrics, boundary_segment
+from .report_style import REPORT_CSS, DARK_CSS, THEME_JS, boundary_panel
 from .umi_correct import deduplicate_umis
 
 
@@ -65,18 +66,9 @@ def quick_test_sample(config: TagForgeConfig, sample_name: str, max_reads: int):
     )
 
     annotation = load_fb_annotation(config)
-    correctors = {}
-    for segment in config.segments:
-        if segment.target == "umi":
-            continue
-        if segment.whitelist:
-            correctors[segment.name] = WhitelistCorrector(
-                load_whitelist(segment.whitelist), segment.correction, segment.length
-            )
-        elif segment.correction.enabled:
-            raise ConfigError(f"Segment {segment.name}: correction enabled but whitelist is missing")
-        else:
-            correctors[segment.name] = WhitelistCorrector([], segment.correction, segment.length)
+    correctors = _build_correctors(config)
+    fb = boundary_segment(config)
+    reasons = rejection_reasons(config)
 
     segment_counts = {segment.name: Counter() for segment in config.segments}
     r1_lengths, r2_lengths = Counter(), Counter()
@@ -166,13 +158,20 @@ def quick_test_sample(config: TagForgeConfig, sample_name: str, max_reads: int):
                     count["barcode_valid"] += int(correction.success)
                     count[f"correction_{correction.correction_type}"] += 1
             local_summary = Counter()
-            valid_row, _ = evaluate_extracted_read(row, config, correctors, annotation,
-                                                   correction_counters, local_summary)
+            valid_row, trace = evaluate_extracted_read(
+                row, config, correctors, annotation, correction_counters, local_summary,
+                trace=config.quick_test_read_details and fb is not None)
             totals.update(local_summary)
-            reason = next((r for r in REJECTION_REASONS if local_summary[f"failure_{r}"]), "")
             if config.quick_test_read_details:
-                read_qc.append({"read_id": row["read_id"], "extraction_status": row["status"],
-                            "eligible": str(valid_row is not None).lower(), "rejection_reason": reason})
+                reason = next((r for r in reasons if local_summary[f"failure_{r}"]), "")
+                detail = {"read_id": row["read_id"], "extraction_status": row["status"],
+                          "eligible": str(valid_row is not None).lower(), "rejection_reason": reason}
+                if fb is not None:
+                    match = next((r for r in trace if r["segment_name"] == fb.name), {})
+                    detail.update(read_index=totals["reads"], fb_sequence=match.get("corrected_sequence", ""),
+                                  fb_shift=match.get("shift_distance", "") if match.get("corrected_sequence") else "")
+                    detail.update({key: match.get(key, "") for key in BOUNDARY_FIELDS})
+                read_qc.append(detail)
             if valid_row is not None:
                 barcode1 = valid_row[config.target_name("barcode1")]
                 feature = valid_row[f"{config.target_name('barcode2')}_name"]
@@ -229,7 +228,12 @@ def quick_test_sample(config: TagForgeConfig, sample_name: str, max_reads: int):
         {"scope": "sample", "metric": "rate_unit", "value": "fraction"},
     ]
     metric_rows.extend({"scope": "rejection", "metric": reason, "value": totals[f"failure_{reason}"]}
-                       for reason in REJECTION_REASONS)
+                       for reason in reasons)
+    metric_rows.extend({"scope": "layout", "metric": key[7:], "value": totals[key]}
+                       for key in sorted(totals) if key.startswith("layout:"))
+    boundary = boundary_metrics(config, totals)
+    metric_rows.extend({"scope": "boundary", "metric": key, "value": value}
+                       for key, value in boundary.items())
     for segment in config.segments:
         count = segment_counts[segment.name]
         scope = f"segment:{segment.name}"
@@ -255,7 +259,10 @@ def quick_test_sample(config: TagForgeConfig, sample_name: str, max_reads: int):
         metric_rows.append({"scope": "top_feature", "metric": f"{rank}:{feature}", "value": count})
     write_tsv(stats_path, ["scope", "metric", "value"], metric_rows)
     if config.quick_test_read_details:
-        write_tsv(read_qc_path, ["read_id", "extraction_status", "eligible", "rejection_reason"], read_qc)
+        fields = ["read_id", "extraction_status", "eligible", "rejection_reason"]
+        if fb is not None:
+            fields.extend(["read_index", "fb_sequence", "fb_shift", *BOUNDARY_FIELDS])
+        write_tsv(read_qc_path, fields, read_qc)
     else:
         read_qc_path.unlink(missing_ok=True)
 
@@ -346,6 +353,7 @@ def quick_test_sample(config: TagForgeConfig, sample_name: str, max_reads: int):
 <div class="card"><div class="sub">{html.escape(config.target_name('barcode1'))}</div><div class="value">{len(barcode1_top):,}</div></div>
 <div class="card"><div class="sub">Duplication</div><div class="value">{duplication:.2f}%</div></div></div>
 {warning_html}
+{boundary_panel(boundary)}
 <div class="report-grid"><section class="panel"><h2>Segment QC</h2><div class="table-wrap"><table><tr><th>Barcode</th><th>Segment</th><th>Mode</th><th>Extracted</th><th>Linker</th><th>Final</th><th>Fixed Reads</th></tr>{''.join(segment_rows)}</table></div></section>
 <section class="panel"><h2>Quick Test Details</h2><table><tr><th>Metric</th><th>Value</th></tr>{detail_rows}</table></section></div>
 <div class="report-grid"><section class="panel"><h2>Top 20 Feature</h2>{chart_content}</section>
@@ -363,6 +371,7 @@ def quick_test_sample(config: TagForgeConfig, sample_name: str, max_reads: int):
     )
     return {
         "sample": sample_name, "reads": totals["reads"], "valid_rate": valid_rate,
+        **({"boundary": boundary} if boundary else {}),
         "qc_status": qc_status, "qc_failures": failures, "read_qc": read_qc_path if config.quick_test_read_details else None,
         "molecules": molecules, "elapsed": elapsed, "reads_scanned": reads_scanned,
         "stats": stats_path, "html": html_path, "read_ids": ids_path if config.quick_test_read_details else None, "log": log_path,

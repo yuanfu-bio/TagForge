@@ -1,5 +1,29 @@
 """Shared appearance and theme controls for TagForge HTML reports."""
 
+from html import escape
+
+from .layout import BOUNDARY_STATES
+
+
+def boundary_panel(metrics):
+    if not metrics:
+        return ""
+    total = int(metrics["examined"])
+    rows = []
+    for key in BOUNDARY_STATES:
+        count = int(metrics[key])
+        rate = f"{count / total:.2%}" if total else "—"
+        rows.append(f"<tr><td>{key.replace('_', ' ').capitalize()}</td><td>{count:,}</td><td>{rate}</td></tr>")
+    return (
+        '<section class="panel"><h2>FB and downstream linker</h2>'
+        f'<p>Expected gap {int(metrics["expected_gap"])} nt · Search radius ±{int(metrics["search_radius"])} nt'
+        f' · Policy <code>{escape(metrics["policy"])}</code></p>'
+        f'<p class="sub">{total:,} reads passed barcode, annotation and UMI checks. '
+        f'The linker policy excluded {int(metrics["filtered"]):,} of them.</p>'
+        '<table><tr><th>Boundary status</th><th>Reads</th><th>Share before filtering</th></tr>'
+        + "".join(rows) + '</table></section>'
+    )
+
 REPORT_CSS = 'body{margin:0;background:#f5f7fb;color:#172033;font:15px Arial,sans-serif}main{max-width:1180px;margin:auto;padding:36px}h1{font-size:36px;margin:0}.section-title{margin:36px 0 16px;padding-top:28px;border-top:1px solid #dce3ee}.sub{color:#64748b}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px;margin:28px 0}.mini-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;margin:14px 0}.pi-column{min-width:0}.pi-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin:0 0 14px}.pi-top-panel h3{margin:0 0 8px}.pi-top-panel h4{margin:8px 0 0}.report-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(480px,1fr));gap:14px;align-items:stretch;margin:16px 0}.report-grid .panel{margin:0;display:flex;flex-direction:column;min-width:0;overflow:hidden}#sat,#features{width:100%;min-width:0}.scroll-window{height:520px;overflow:auto;border:1px solid #e6ebf2;border-radius:8px}.scroll-window th{position:sticky;top:0;z-index:1}.icon-button{display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;padding:0;border:1px solid #94a3b8;border-radius:8px;background:white;color:#172033;cursor:pointer;font-size:19px}.card,.panel{background:white;border:1px solid #dce3ee;border-radius:14px;padding:18px}.value{font-size:28px;font-weight:750;color:#155e75}.panel{margin:16px 0;overflow:auto}table{border-collapse:collapse;width:100%}td,th{padding:9px;border-bottom:1px solid #e6ebf2;text-align:left}th{color:#475569;background:#f8fafc}'
 
 SCROLLBAR_CSS = (

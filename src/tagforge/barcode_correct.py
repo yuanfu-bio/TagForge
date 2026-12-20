@@ -5,7 +5,7 @@ import json
 import time
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from functools import lru_cache
 from itertools import chain
@@ -19,6 +19,8 @@ from .config import CorrectionConfig, TagForgeConfig, ConfigError
 from .extract import decode_method_payload, decode_segment_payload, hamming
 from .io_utils import atomic_text, sample_dirs, write_progress, write_json, write_tsv
 from .logging_utils import sample_logger
+from .layout import (BOUNDARY_FIELDS, boundary_metrics, boundary_segment,
+                     check_boundary, relative_sequence)
 
 
 _WORKER_CONFIG = None
@@ -36,10 +38,15 @@ class CorrectionResult:
     mismatch_distance: int
     correction_type: str
     ambiguous: bool = False
+    linker_match: bool | None = None
 
     @property
     def success(self):
         return self.correction_status in {"valid", "disabled"}
+
+
+def _score(shift, mismatch):
+    return ((shift != 0) + (mismatch > 0), abs(shift) + mismatch, mismatch, abs(shift))
 
 
 class WhitelistCorrector:
@@ -113,11 +120,8 @@ class WhitelistCorrector:
                         candidates.append((shift, best_distance, known, shifted))
         if not candidates:
             return CorrectionResult(raw, raw[anchor:anchor + self.length], "", "failed", 0, -1, "failed")
-        score = min(
-            ((x[0] != 0) + (x[1] > 0), abs(x[0]) + x[1], x[1], abs(x[0]))
-            for x in candidates
-        )
-        best = [x for x in candidates if ((x[0] != 0) + (x[1] > 0), abs(x[0]) + x[1], x[1], abs(x[0])) == score]
+        score = min(_score(x[0], x[1]) for x in candidates)
+        best = [x for x in candidates if _score(x[0], x[1]) == score]
         sequences = {x[2] for x in best}
         if len(sequences) != 1:
             return CorrectionResult(raw, best[0][3], "", "ambiguous", best[0][0], best[0][1], "failed", True)
@@ -125,6 +129,69 @@ class WhitelistCorrector:
         kind = "exact" if not shift and not mismatch else (
             "shift_and_mismatch" if shift and mismatch else "shift_only" if shift else "mismatch_only")
         return CorrectionResult(raw, shifted, corrected, "valid", shift, mismatch, kind)
+
+
+class VariableCorrector:
+    """Match full FBs at competing boundaries, never breaking ties by length."""
+
+    def __init__(self, segment, sequences):
+        cfg = segment.correction
+        limit = cfg.max_shift if cfg.enabled and cfg.allow_shift else 0
+        self.shifts = (0, *[i for d in range(1, limit + 1) for i in (-d, d)])
+        self.origin = segment.start - segment.window[0]
+        self.linker = segment.downstream_linker
+        self.gap = segment.downstream_linker_offset or 0
+        # Disabled correction still needs exact whitelist membership to find L.
+        single = replace(cfg, enabled=True, allow_shift=False,
+                         allow_mismatch=cfg.enabled and cfg.allow_mismatch)
+        groups = {}
+        for sequence in sequences:
+            groups.setdefault(len(sequence), []).append(sequence)
+        self.index = {n: WhitelistCorrector(group, single, n) for n, group in groups.items()}
+
+    def correct(self, raw, anchor=0):
+        raw = raw.upper()
+        candidates = []
+        for shift in self.shifts:
+            start = self.origin + shift
+            if start < 0:
+                continue
+            # Evaluate every possible boundary, including those with no
+            # matching barcode. A linker at one of those positions can rule
+            # out an otherwise exact prefix.
+            anchored = {length for length in self.index
+                        if self.linker and raw.startswith(self.linker, start + length + self.gap)}
+            for length, matcher in self.index.items():
+                end = start + length
+                if end > len(raw):
+                    continue
+                # Cache only the short barcode, not its high-cardinality UMI flanks.
+                hit = matcher.correct(raw[start:end])
+                if hit.success or hit.ambiguous:
+                    supported = length in anchored if anchored else None
+                    rank = (_score(shift, hit.mismatch_distance), not supported)
+                    candidates.append((rank, shift, hit, supported))
+            if not shift and any(hit.mismatch_distance == 0 for _, _, hit, _ in candidates):
+                break
+        if not candidates:
+            return CorrectionResult(raw, "", "", "failed", 0, -1, "failed")
+
+        # A linker at a different length for this start contradicts the parse.
+        # With no linker evidence a unique best barcode is still usable.
+        possible = [c for c in candidates if c[3] is not False]
+        if not possible:
+            return CorrectionResult(raw, "", "", "ambiguous", 0, -1, "failed", True)
+        rank = min(c[0] for c in possible)
+        best = [c for c in possible if c[0] == rank]
+        _, shift, hit, supported = best[0]
+        if len(best) != 1 or hit.ambiguous:
+            return CorrectionResult(raw, "", "", "ambiguous", shift, hit.mismatch_distance, "failed", True)
+        kind = hit.correction_type
+        if shift:
+            kind = "shift_and_mismatch" if hit.mismatch_distance else "shift_only"
+        return CorrectionResult(raw, hit.shifted_sequence, hit.corrected_sequence, "valid",
+                                shift, hit.mismatch_distance, kind,
+                                linker_match=bool(supported) if self.linker else None)
 
 
 def load_whitelist(path: Path):
@@ -149,6 +216,8 @@ def load_whitelist_names(path: Path) -> Dict[str, str]:
 
 
 def load_fb_annotation(config: TagForgeConfig) -> Dict[str, str]:
+    if getattr(config, "variable_annotation", None) is not None:
+        return config.variable_annotation
     if getattr(config, "barcode2_sequence_only", False):
         return {}
     if config.fb_info is None:
@@ -191,7 +260,9 @@ def _build_correctors(config: TagForgeConfig, whitelist_values_by_segment=None):
     for segment in config.segments:
         if segment.target == "umi":
             continue
-        if segment.whitelist:
+        if segment.method == "variable":
+            correctors[segment.name] = VariableCorrector(segment, config.variable_barcodes)
+        elif segment.whitelist:
             values = whitelist_values_by_segment.get(segment.name)
             if values is None:
                 values = load_whitelist(segment.whitelist)
@@ -279,10 +350,11 @@ def _correct_part(task, config, correctors, annotation):
         Path(valid_dir) / name, {field: [row[field] for row in valid_rows] for field in fields},
         fields, compression_level=compression_level, compression=compression)
     if trace_dir is not None:
+        fields = trace_fields(config)
         write_parquet_columns(
             Path(trace_dir) / name,
-            {field: [row[field] for row in trace_rows] for field in TRACE_FIELDS},
-            TRACE_FIELDS, compression_level=compression_level, compression=compression)
+            {field: [row.get(field, "") for row in trace_rows] for field in fields},
+            fields, compression_level=compression_level, compression=compression)
     return len(valid_rows), len(trace_rows), local_counters, local_summary
 
 
@@ -307,6 +379,14 @@ TRACE_FIELDS = ["read_id", "segment_name", "target_type", "raw_sequence", "shift
 
 REJECTION_REASONS = ("extraction_failed", "barcode_ambiguous", "barcode_invalid",
                      "annotation_missing", "umi_invalid")
+
+
+def rejection_reasons(config):
+    return REJECTION_REASONS + (("boundary_invalid",) if boundary_segment(config) else ())
+
+
+def trace_fields(config):
+    return TRACE_FIELDS + BOUNDARY_FIELDS if boundary_segment(config) else TRACE_FIELDS
 
 
 def valid_fields(config: TagForgeConfig):
@@ -348,8 +428,10 @@ def evaluate_extracted_read(row, config, correctors, annotation, counters, summa
     summary["extracted_reads"] += 1
     extraction_methods = decode_method_payload(row["methods"], config.segments)
     values = {}
+    corrections = {}
     trace_rows = []
     ambiguous = False
+    boundary = None
     for target, col in (("barcode1", segment_columns["barcode1"]), ("barcode2", segment_columns["barcode2"])):
         target_segments = [segment for segment in config.segments if segment.target == target]
         raw_values = decode_segment_payload(row[col], target_segments)
@@ -363,6 +445,16 @@ def evaluate_extracted_read(row, config, correctors, annotation, counters, summa
             )
             anchor = min(extra, segment.start or 0) if source_method == "fixed" else 0
             result = correctors[segment.name].correct(raw_values.get(segment.name, ""), anchor)
+            corrections[segment.name] = result
+            if segment.method == "variable":
+                if result.success:
+                    prefix = f"layout:fb_{len(result.corrected_sequence)}nt"
+                    summary[prefix] += 1
+                    if result.linker_match is not None:
+                        boundary = check_boundary(segment, result)
+                        summary[prefix + (":linker_match" if result.linker_match else ":linker_unconfirmed")] += 1
+                elif result.ambiguous:
+                    summary["layout:ambiguous"] += 1
             ambiguous |= result.ambiguous
             corrected_values.append(result.corrected_sequence if result.success else "")
             count = counters[segment.name]
@@ -381,19 +473,29 @@ def evaluate_extracted_read(row, config, correctors, annotation, counters, summa
                 count["invalid_reads"] += 1
             if trace:
                 trace_rows.append({
-                "read_id": row["read_id"], "segment_name": segment.name,
-                "target_type": segment.target_name or target, "raw_sequence": result.raw_sequence,
-                "shifted_sequence": result.shifted_sequence,
-                "corrected_sequence": result.corrected_sequence,
-                "whitelist_hit": str(result.success).lower(),
-                "correction_status": result.correction_status,
-                "shift_distance": result.shift_distance,
-                "mismatch_distance": result.mismatch_distance,
-                "correction_type": result.correction_type,
-            })
+                    "read_id": row["read_id"], "segment_name": segment.name,
+                    "target_type": segment.target_name or target, "raw_sequence": result.raw_sequence,
+                    "shifted_sequence": result.shifted_sequence,
+                    "corrected_sequence": result.corrected_sequence,
+                    "whitelist_hit": str(result.success).lower(),
+                    "correction_status": result.correction_status,
+                    "shift_distance": result.shift_distance,
+                    "mismatch_distance": result.mismatch_distance,
+                    "correction_type": result.correction_type,
+                })
+                if segment.downstream_linker:
+                    if boundary is not None:
+                        trace_rows[-1].update(boundary.trace(segment, result))
+                    else:
+                        trace_rows[-1]["boundary_status"] = "fb_ambiguous" if result.ambiguous else "fb_invalid"
         values[target] = "".join(corrected_values) if all(corrected_values) else ""
     umi_segments = [segment for segment in config.segments if segment.target == "umi"]
     umi_values = decode_segment_payload(row[segment_columns["umi"]], umi_segments)
+    for segment in umi_segments:
+        if segment.method == "relative":
+            umi_values[segment.name] = relative_sequence(segment, umi_values[segment.name], corrections)
+            if not umi_values[segment.name] and values["barcode1"] and values["barcode2"]:
+                summary[f"layout:{segment.name}:out_of_bounds"] += 1
     umi = "".join(umi_values.get(segment.name, "") for segment in umi_segments)
     fb_name = values["barcode2"] if getattr(config, "barcode2_sequence_only", False) else annotation.get(values["barcode2"], "")
     if values["barcode2"]:
@@ -413,6 +515,15 @@ def evaluate_extracted_read(row, config, correctors, annotation, counters, summa
     elif not umi_valid:
         summary["failure_umi_invalid"] += 1
     else:
+        # Count once per read after ordinary QC, before any opt-in boundary filtering.
+        if boundary is not None:
+            summary[f"boundary:{boundary.status}"] += 1
+            summary[f"boundary:fb_{len(values['barcode2'])}nt:{boundary.status}"] += 1
+            if boundary.gap is not None:
+                summary[f"boundary:gap_{boundary.gap}nt"] += 1
+            if boundary.rejected:
+                summary["failure_boundary_invalid"] += 1
+                return None, trace_rows
         summary["combined_valid"] += 1
         return {
             "read_id": row["read_id"], config.target_name("barcode1"): values["barcode1"],
@@ -458,7 +569,7 @@ def _correction_stats(config, counters, summary):
     ])
     stat_rows.extend({"scope": f"failure:{reason}", "target_type": "all", "total_reads": total,
                       "invalid_reads": summary[f"failure_{reason}"]}
-                     for reason in REJECTION_REASONS)
+                     for reason in rejection_reasons(config))
     all_fields = ["scope", "target_type", "total_reads", "extracted_reads", "valid_reads", "invalid_reads", "valid_rate",
                   "exact_count", "mismatch_only_count", "shift_only_count", "shift_and_mismatch_count", "failed_count", "disabled_count"]
     dynamic = sorted({k for row in stat_rows for k in row if k not in all_fields})
@@ -492,7 +603,7 @@ def correct_sample(config: TagForgeConfig, sample_name: str, resume: bool = True
     whitelist_values_by_segment = {
         segment.name: load_whitelist(segment.whitelist)
         for segment in config.segments
-        if segment.target != "umi" and segment.whitelist
+        if segment.target != "umi" and segment.whitelist and segment.method != "variable"
     }
     correctors = _build_correctors(config, whitelist_values_by_segment)
     counters = {
@@ -543,7 +654,7 @@ def correct_sample(config: TagForgeConfig, sample_name: str, resume: bool = True
             parts=int(state["safe_valid_parts"]),
          compression_level=getattr(config, "compression_level", 3), compression=getattr(config, "parquet_compression", "snappy"))
         trace_writer = (
-            ParquetFragmentWriter(trace_parquet, TRACE_FIELDS, config.chunk_size, resume=True,
+            ParquetFragmentWriter(trace_parquet, trace_fields(config), config.chunk_size, resume=True,
                                   parts=int(state["safe_trace_parts"]), compression_level=getattr(config, "compression_level", 3), compression=getattr(config, "parquet_compression", "snappy"))
             if config.trace_enabled else None
         )
@@ -567,7 +678,7 @@ def correct_sample(config: TagForgeConfig, sample_name: str, resume: bool = True
                 "Untracked correction Parquet dataset cannot be resumed safely. Use --overwrite to restart."
             )
         valid_writer = ParquetFragmentWriter(valid_parquet, fields, config.chunk_size, compression_level=getattr(config, "compression_level", 3), compression=getattr(config, "parquet_compression", "snappy"))
-        trace_writer = (ParquetFragmentWriter(trace_parquet, TRACE_FIELDS, config.chunk_size, compression_level=getattr(config, "compression_level", 3), compression=getattr(config, "parquet_compression", "snappy"))
+        trace_writer = (ParquetFragmentWriter(trace_parquet, trace_fields(config), config.chunk_size, compression_level=getattr(config, "compression_level", 3), compression=getattr(config, "parquet_compression", "snappy"))
                         if config.trace_enabled else None)
         resume_path.unlink(missing_ok=True)
         save_resume()
@@ -757,7 +868,11 @@ def correct_sample(config: TagForgeConfig, sample_name: str, resume: bool = True
         missing_annotation = [{"barcode2_sequence": key.split(":", 1)[1], "reads_count": count}
                               for key, count in summary.items() if key.startswith("missing_annotation:")]
         missing_annotation.sort(key=lambda row: (-row["reads_count"], row["barcode2_sequence"]))
+        layout = {key[7:]: count for key, count in summary.items() if key.startswith("layout:")}
+        boundary = boundary_metrics(config, summary)
         write_json(stats_path, {"schema": 1, "sample": sample_name, "fields": fields,
+                              **({"layout": layout} if layout else {}),
+                              **({"boundary": boundary} if boundary else {}),
                               "barcode_stats": stat_rows, "annotation": {
                                   "whitelist_reads": summary["barcode2_whitelist_reads"],
                                   "not_in_annotation_reads": sum(row["reads_count"] for row in missing_annotation)}})

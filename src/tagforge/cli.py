@@ -177,6 +177,15 @@ def _selected(config, requested):
     return names
 
 
+def _print_boundary_check(summary):
+    check = summary.get("boundary")
+    if check:
+        print(f"  FB/linker ({check['policy']}): examined={check['examined']:,}, "
+              f"short={check['gap_short']:,}, long={check['gap_long']:,}, "
+              f"missing={check['linker_missing']:,}, truncated={check['linker_truncated']:,}, "
+              f"ambiguous={check['linker_ambiguous']:,}, filtered={check['filtered']:,}")
+
+
 def main(argv=None):
     args = parser().parse_args(argv)
     try:
@@ -252,6 +261,7 @@ def main(argv=None):
                         f"valid={summary['valid_rate']:.2%}, molecules={summary['molecules']:,}, "
                         f"elapsed={summary['elapsed']:.2f}s"
                     )
+                    _print_boundary_check(summary)
                     enforce_quick_test(summary)
             run_pipeline(config, names, args.overwrite)
         elif args.command == "quick-test":
@@ -268,6 +278,7 @@ def main(argv=None):
                     f"  TSV: {summary['stats']}\n  HTML: {summary['html']}\n"
                     f"  Read IDs: {summary['read_ids'] or 'disabled'}\n  Log: {summary['log']}"
                 )
+                _print_boundary_check(summary)
                 enforce_quick_test(summary)
         else:
             if args.command in {"extract", "dedup"}:

@@ -159,14 +159,24 @@ def _stage_settings(config, step):
                 "left_linker", "right_linker", "linker_max_mismatch", "linker_strategy")}
             item["shift_window"] = (segment.correction.max_shift if segment.target != "umi"
                 and segment.correction.enabled and segment.correction.allow_shift else 0)
+            if segment.window:
+                item["window"] = list(segment.window)
             segments.append(item)
         return {"segments": segments, "cutadapt": _package("cutadapt")}
     if step == "correct":
-        return {"names": names, "segments": [{"name": s.name, "target": s.target,
+        settings = {"names": names, "segments": [{"name": s.name, "target": s.target,
             "length": s.length, "start": s.start, "correction": asdict(s.correction)}
             for s in config.segments if s.target != "umi"], "sequence_only": config.barcode2_sequence_only,
             "annotation_columns": [config.fb_id_column, config.fb_sequence_column, config.fb_name_column],
             "allow_duplicate_names": config.allow_duplicate_names, "trace": config.trace_enabled}
+        if any(s.window for s in config.segments):
+            settings["layout"] = [{"name": s.name, "method": s.method, "window": list(s.window),
+                                   "anchor": s.anchor, "offset": s.offset, "length": s.length,
+                                   "linker": s.downstream_linker, "linker_offset": s.downstream_linker_offset,
+                                   **({"linker_search_radius": s.linker_search_radius,
+                                       "linker_policy": s.linker_policy} if s.downstream_linker else {})}
+                                  for s in config.segments if s.window]
+        return settings
     if step == "dedup":
         return {"names": names, "method": config.umi_method, "distance": config.umi_max_distance,
             "max_group_umis": config.umi_max_group_umis, "max_component_umis": config.umi_max_component_umis,

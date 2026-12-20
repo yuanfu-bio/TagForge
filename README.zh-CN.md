@@ -112,6 +112,8 @@ my-project/
 
 Linker 支持 Cutadapt 的 IUPAC 通配符，例如 `N` 匹配任意碱基，通配匹配不消耗 `linker.max_mismatch` 的错配额度。`right_linker: NAAAAAAAA` 可将 poly(A) 前的 1 bp 间隔纳入右侧 linker，避免把它计入条码。出现多个 linker 匹配时，`linker_strategy: length_position` 按配置的条码长度和距 0-based `start` 的距离选择配对。
 
+同一样本含多种长度的 FB 时，可用全长白名单和 `method: variable` 识别 FB，再用 `method: relative` 按匹配边界提取两段 UMI。参见[混合长度 FB 和相对 UMI 配置](docs/mixed-fb.zh-CN.md)。
+
 完整配置可参考[配置模板](configs/config.example.yaml)。验证配置后，运行所有已发现的样本：
 
 ```bash

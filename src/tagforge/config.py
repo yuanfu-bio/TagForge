@@ -58,7 +58,7 @@ class SegmentConfig:
     target: str
     read: str
     method: str
-    length: int
+    length: Optional[int]
     start: Optional[int] = None
     target_name: Optional[str] = None
     left_linker: Optional[str] = None
@@ -67,6 +67,14 @@ class SegmentConfig:
     whitelist: Optional[Path] = None
     correction: CorrectionConfig = field(default_factory=CorrectionConfig)
     linker_strategy: str = "legacy_shortest"
+    anchor: Optional[str] = None
+    offset: int = 0
+    downstream_linker: Optional[str] = None
+    downstream_linker_offset: Optional[int] = None
+    linker_search_radius: int = 3
+    linker_policy: str = "report"
+    # Bounds on the read window needed until the FB has been corrected.
+    window: Optional[tuple[int, int]] = None
 
 
 @dataclass(frozen=True)
@@ -124,6 +132,8 @@ class TagForgeConfig:
     quick_test_read_details: bool = False
     trace_enabled: bool = True
     raw: Dict[str, Any] = field(default_factory=dict)
+    variable_barcodes: tuple[str, ...] = field(default=(), repr=False)
+    variable_annotation: Optional[Dict[str, str]] = field(default=None, repr=False)
 
     def sample(self, name: str) -> SampleConfig:
         for sample in self.samples:
@@ -184,7 +194,9 @@ def _known_keys(value, allowed, context):
 
 
 _CORRECTION_KEYS = {"enabled", "max_shift", "max_mismatch", "allow_shift", "allow_mismatch"}
-_SEGMENT_KEYS = {"segment", "name", "target", "read", "method", "methods", "length", "start",
+_BOUNDARY_KEYS = {"downstream_linker", "downstream_linker_offset", "linker_search_radius", "linker_policy"}
+_SEGMENT_KEYS = _BOUNDARY_KEYS | {"segment", "name", "target", "read", "method", "methods", "length", "start",
+                 "anchor", "offset",
                  "left_linker", "right_linker", "linker_max_mismatch", "whitelist", "correction", "linker_strategy"}
 _ANNOTATION_KEYS = {"fb_info", "id_column", "sequence_column", "name_column", "allow_duplicate_names"}
 
@@ -282,7 +294,7 @@ def _requested_methods(method_value: Any, segment_name: str) -> set[str]:
         for separator in (",", "|", "->"):
             normalized = normalized.replace(separator, "+")
         requested = {value.strip() for value in normalized.split("+") if value.strip()}
-    unknown = requested - {"fixed", "linker"}
+    unknown = requested - {"fixed", "linker", "variable", "relative"}
     if unknown:
         raise ConfigError(
             f"Segment {segment_name}: unsupported extraction method(s): "
@@ -318,6 +330,52 @@ def _parse_segment(
         )
     if read not in {"R1", "R2"}:
         raise ConfigError(f"Segment {name}: read must be R1 or R2")
+    requested = _requested_methods(method_value, name)
+    if requested & {"relative", "variable"}:
+        if len(requested) != 1 or ("method" in item and "methods" in item):
+            raise ConfigError(f"Segment {name}: specify one extraction method")
+        if "relative" in requested:
+            _known_keys(item, {"segment", "name", "target", "read", "method", "methods",
+                               "length", "anchor", "offset"}, name)
+            length = _integer(item.get("length"), f"{name}.length")
+            anchor = item.get("anchor")
+            if target != "umi" or length < 1 or not isinstance(anchor, str) or not anchor.endswith((".start", ".end")):
+                raise ConfigError(f"Segment {name}: relative UMI needs positive length and an anchor like FB.end")
+            seen_segments.add(name)
+            return SegmentConfig(name, target, read, "relative", length, target_name=target_name,
+                                 anchor=anchor, offset=_integer(item.get("offset", 0), f"{name}.offset"),
+                                 correction=CorrectionConfig(False, 0, 0, False, False))
+        _known_keys(item, _BOUNDARY_KEYS | {"segment", "name", "target", "read", "method", "methods",
+                                            "length", "start", "whitelist", "correction"}, name)
+        start = _integer(item.get("start"), f"{name}.start")
+        if target != "barcode2" or item.get("length", "auto") != "auto" or start < 0:
+            raise ConfigError(f"Segment {name}: variable barcode2 requires length: auto and start >= 0")
+        linker = item.get("downstream_linker")
+        if linker is not None:
+            if not isinstance(linker, str) or not linker or set(linker.upper()) - set("ACGT"):
+                raise ConfigError(f"Segment {name}: downstream_linker must contain only ACGT")
+            linker = linker.upper()
+        gap = item.get("downstream_linker_offset")
+        if gap is not None:
+            gap = _integer(gap, f"{name}.downstream_linker_offset")
+            if not linker or gap < 0:
+                raise ConfigError(f"Segment {name}: downstream_linker_offset needs a linker and must be >= 0")
+        if not linker and {"linker_search_radius", "linker_policy"} & item.keys():
+            raise ConfigError(f"Segment {name}: the linker check requires downstream_linker")
+        radius = _integer(item.get("linker_search_radius", 3), f"{name}.linker_search_radius")
+        if radius < 0:
+            raise ConfigError(f"Segment {name}: linker_search_radius must be >= 0")
+        policy = item.get("linker_policy", "report")
+        if policy not in ("report", "reject_conflicts", "require_match"):
+            raise ConfigError(f"Segment {name}: linker_policy must be report, reject_conflicts or require_match")
+        seen_segments.add(name)
+        return SegmentConfig(name, target, read, "variable", None, start=start, target_name=target_name,
+                             whitelist=_resolve(workdir, item["whitelist"]) if item.get("whitelist") else None,
+                             correction=_merge_correction(default_correction, item.get("correction")),
+                             downstream_linker=linker, downstream_linker_offset=gap,
+                             linker_search_radius=radius, linker_policy=policy)
+    if (_BOUNDARY_KEYS | {"anchor", "offset"}) & item.keys():
+        raise ConfigError(f"Segment {name}: relative or variable layout options require the corresponding method")
     try:
         length = _integer(item["length"], f"Segment {name}: length")
     except (KeyError, TypeError, ValueError):
@@ -329,7 +387,6 @@ def _parse_segment(
         start = _integer(start, f"Segment {name}: start")
     left = item.get("left_linker") or None
     right = item.get("right_linker") or None
-    requested = _requested_methods(method_value, name)
     # Presence of coordinates/linkers is itself an explicit method declaration.
     # This allows either ``methods: [linker, fixed]`` or the compact form of
     # specifying linker fields and ``start`` together.
@@ -789,9 +846,12 @@ def load_config(config_path: str | Path, check_files: bool = True) -> TagForgeCo
         if missing:
             raise ConfigError("Missing input file(s):\n  " + "\n  ".join(str(p) for p in missing))
         for segment in segments:
-            if segment.whitelist:
+            if segment.whitelist and segment.method != "variable":
                 sequences = [line.strip().split("\t")[-1] for line in segment.whitelist.read_text().splitlines()
                              if line.strip() and not line.startswith("#")]
                 if not sequences or any(len(value) != segment.length for value in sequences):
                     raise ConfigError(f"Segment {segment.name}: whitelist entries must have length {segment.length}")
+    if any(s.method in {"variable", "relative"} for s in segments):
+        from .layout import prepare_layout
+        prepare_layout(config, check_files)
     return config

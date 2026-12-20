@@ -229,6 +229,16 @@ def _extract_linker(sequence: str, segment: SegmentConfig) -> SegmentExtractionR
 
 
 def extract_segment(sequence: str, segment: SegmentConfig) -> SegmentExtractionResult:
+    if segment.method in {"variable", "relative"}:
+        if segment.window is None:
+            raise ConfigError(f"Missing compiled extraction window for {segment.name}")
+        start, end = segment.window
+        raw = sequence[start:end]
+        # A short read can still match a shorter FB. Check the actual UMI
+        # bounds after resolving both the FB length and its direction of shift.
+        ok = len(raw) >= (segment.length or 1)
+        return SegmentExtractionResult(segment.name, raw, ok,
+                                       "" if ok else "coordinate_out_of_range", segment.method)
     extra = (
         segment.correction.max_shift
         if segment.target != "umi" and segment.correction.enabled and segment.correction.allow_shift
@@ -324,7 +334,7 @@ def _extract_record(record, segments, segment_columns=None):
         segment_columns["barcode2"]: ",".join(by_target["barcode2"].values()),
         segment_columns["umi"]: ",".join(by_target["umi"].values()),
         "methods": "".join(
-            {"fixed": "F", "linker": "L", "failed": "X"}.get(method, "?")
+            {"fixed": "F", "linker": "L", "variable": "V", "relative": "R", "failed": "X"}.get(method, "?")
             for method in methods.values()
         ),
         "status": "success" if valid else "failed",
@@ -348,14 +358,14 @@ def decode_segment_payload(payload: str, segments) -> dict[str, str]:
 
 
 def decode_method_payload(payload: str, segments) -> dict[str, str]:
-    """Decode compact F/L/X codes in configuration order."""
+    """Decode compact method codes in configuration order."""
     stripped = (payload or "").strip()
     if len(stripped) != len(segments):
         raise ValueError(
             f"Extraction-method payload length mismatch: expected {len(segments)}, "
             f"found {len(stripped)}"
         )
-    names = {"F": "fixed", "L": "linker", "X": "failed", "?": "unknown"}
+    names = {"F": "fixed", "L": "linker", "V": "variable", "R": "relative", "X": "failed", "?": "unknown"}
     unknown = sorted(set(stripped) - set(names))
     if unknown:
         raise ValueError(f"Unknown extraction method code(s): {', '.join(unknown)}")
