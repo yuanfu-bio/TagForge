@@ -6,6 +6,19 @@ use the version declared in `tagforge.__version__`.
 
 ## Unreleased
 
+- PI-seq now accepts a [CSV or TSV layout](piseq-layout.zh-CN.md) directly
+  or through `library.layout` in YAML. Preview coordinates with `show-layout`.
+  Full-length FB whitelists can mix 10 nt and 12 nt entries. Both UMI windows
+  follow the matched FB boundaries.
+- Compatible PI-seq layouts now enable paired-read correction, structure
+  filtering with a known extended linker, directional tie resolution,
+  molecule confidence grades and conservative 1 bp UMI indel merging.
+  Paired evidence can resolve 1:1 assignments. Existing explicit options take
+  precedence. See the [migration guide](MIGRATION.md#unreleased-pi-seq-changes)
+  before comparing molecule counts across versions.
+- Update the installed CLI checks for CSV and TSV previews, remove the retired
+  `downsample.repeats` option from the smoke test and check current batch
+  report sheet names.
 - Add PB dominance QC (`dominance_qc.py`): per-PB read support after observed
   CB correction classifies PBs as single-CB, resolved or unresolved multi-CB,
   and reports pass rates and removed relations; legacy mappings are diagnosed
@@ -44,7 +57,7 @@ use the version declared in `tagforge.__version__`.
   fragments. PI-seq multi-PB filtering also runs in DuckDB. New
   `performance.umi_duckdb_memory_mb` (default 65536). `external_sort` and
   `sqlite` remain available. Molecule row order is no longer globally sorted.
-- On ABL00074 PB-FB-A (373.7M valid reads), `dedup` including PI filtering fell
+- On a PB–FB benchmark with 373.7M valid reads, `dedup` including PI filtering fell
   from 8329 s to 765 s with identical molecule counts, PI QC and filtered tables.
 
 ## 2.0.0 — 2026-10-09 (local release preparation)

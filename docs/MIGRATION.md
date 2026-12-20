@@ -1,7 +1,74 @@
-# Migration to TagForge 2.0
+# TagForge migration guide
 
-This document describes TagForge 2.0.0. Candidate and final release validation
-records identify the exact source snapshot, package and dependencies.
+## Unreleased PI-seq changes
+
+PI-seq runs can produce different molecule counts with an unchanged YAML file.
+Keep previous results and compare in a fresh output directory, starting from
+FASTQ. Changes to the layout or correction settings invalidate the affected
+checkpoints. Standard and PB-CB workflows keep their previous defaults.
+
+### Describe the library in read order
+
+Generate a [layout table](piseq-layout.zh-CN.md) in a project with `01_raw/`.
+Use `.csv` instead of `.tsv` for a comma-separated template.
+
+```bash
+tagforge init-config --out 00_config/library.tsv
+```
+
+Edit the template to match the library. Supply the full FB sequences for both
+`8+10+8` and `8+12+8` in the same whitelist. Replace truncated panel sequences
+in `00_config/FB_info.tsv` with full sequences or match by FB ID using a
+whitelist with IDs. The two UMI windows follow the matched FB start and end.
+Check the anchor and linker sequences as well as the segment lengths.
+
+```bash
+tagforge show-layout --config 00_config/library.tsv
+tagforge validate-config --config 00_config/library.tsv
+tagforge run --config 00_config/library.tsv --threads 4
+```
+
+`show-layout` needs only the table. `validate-config` checks the input files
+and prints the resolved UMI coordinates and correction settings. Direct table
+runs use `02_output/`. To change paths or options, use a YAML file with
+`library.type: PI-seq` and `library.layout: library.tsv`. Remove duplicate
+segment definitions. The layout path is relative to the YAML file and
+whitelist paths are relative to the table.
+
+### Check defaults before rerunning
+
+The defaults apply to layout tables and compatible PI-seq YAML files with
+two adjacent FB-relative UMIs, a variable-length FB and directional correction
+at Hamming distance 1. Fixed coordinates, including legacy shortened `8+6`
+windows, keep their explicit settings with a warning. Set `pi_seq.optimized`
+to `true` to reject incompatible layouts.
+
+- `umi.paired_umi.consensus` defaults to `correct`. Structure filtering uses
+  the extended linker. For a custom short linker, supply the matching extended
+  linker to enable this check.
+- `umi.confidence.mode` defaults to `apply` with paired consensus. It resolves
+  directional ties and reports grades A through D. All grades are retained.
+- `umi.artifact_merge.mode` defaults to `conservative`. Paired evidence can
+  resolve 1:1 assignments for 1 bp insertions or deletions in either UMI.
+  Short UMI1 recovery can only support an existing molecule. An explicit
+  `min_parent_reads: 3` still requires three reads. Remove that override or
+  set it to 1 to allow 1:1 assignments with paired consensus.
+- The default rmMP rule still requires the dominant PB to have **more than
+  80%** of reads. An exact 80% share fails.
+
+Explicit settings take precedence for each module. An `audit` setting applies
+only to that module. To keep the previous opt-in behavior while retaining
+explicit options, add this top-level block to the YAML file.
+
+```yaml
+pi_seq:
+  optimized: false
+```
+
+## Migration to TagForge 2.0
+
+The following sections describe TagForge 2.0.0. Candidate and final release
+validation records identify the exact source snapshot, package and dependencies.
 
 ## Rebuild trustworthy completion state
 

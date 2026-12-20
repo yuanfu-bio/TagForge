@@ -1,23 +1,22 @@
 # PI-seq development fixture
 
-The fixture contains four paired-end subsets from the raw reads in
-`PI-seq/ABL00073_TagForge`. Each sample contains exactly 50,000 R1/R2 read
-pairs:
+The local PI-seq fixture contains four paired-end subsets of 50,000 read
+pairs each. The sample labels below are aliases used throughout the validation
+notes. Use the sample names in your local configuration when opening files.
 
-- `100-1-N1` and `100-2-SLE1` were randomly sampled with seqkit 2.13.0
+- `sample-A` and `sample-B` were randomly sampled with seqkit 2.13.0
   `sample2 -n 50000 -2 -s 20261009`. The same seed was used for both mates to
   preserve pairing.
-- `100-3-SLE2` and `100-5-N2` contain the first 50,000 records from each
+- `sample-C` and `sample-D` contain the first 50,000 records from each
   corresponding R1/R2 source FASTQ, extracted with `seqkit head -n 50000`.
-  These are prefix subsets rather than random samples.
+  Use these prefix subsets for quick checks.
 
 `00_config/config.yaml` keeps the source PI-seq barcode, linker, and UMI
 coordinates. The feature annotation and all six required whitelists are copied
 under `00_config`, so the configured fixture is self-contained. All four
 samples are explicitly listed in the config. Downsampling uses five ratios to
 keep a development run compact. Use the two random subsets for distributional
-checks; the prefix subsets are useful for quick smoke tests but should not be
-treated as representative for barcode or molecule-distribution analyses.
+checks. Prefix subsets can give biased estimates of barcode and molecule distributions.
 
 From the TagForge repository root, validate the fixture and run it with:
 
@@ -36,16 +35,15 @@ The [numerical annotation refresh](archive/testing/downsample-numeric-labels-202
 adds the sample name and full-depth (ratio 1) Saturation and non-singleton molecule
 fraction percentages inside the upper panel, rounded to two decimal places.
 Both panels and all curve data remain unchanged. Five relevant tests and the
-Arial browser check pass; the [PDF preview](archive/testing/downsample-numeric-labels-20261010-202408/100-1-N1.downsample.pdf)
-contains the same labels.
+Arial browser check pass. The archived PDF preview contains the same labels.
 
 The [two-panel figure refresh](archive/testing/two-panel-downsample-figure-20261010-201817/summary.json)
 keeps the original upper saturation/non-singleton panel and lower UMI Types/
 UMI detected once panel, including their colours, axes and data. Only the
 surrounding headings and small-print notes are removed; the sample name is
 inside the chart and all text uses Arial. Five relevant tests and a browser
-rendering check pass. The [PDF preview](archive/testing/two-panel-downsample-figure-20261010-201817/100-1-N1.downsample.pdf)
-uses actual Arial. Numerical data and batch workbook cells are unchanged.
+rendering check pass. The archived PDF preview uses Arial. Numerical data and
+batch workbook cells are unchanged.
 
 The prior [two-metric report refresh](archive/testing/two-downsample-metrics-20261010-195556/summary.json)
 removes the duplicate downsample `duplication_ratio` field from metrics, curves

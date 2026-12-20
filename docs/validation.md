@@ -12,15 +12,15 @@ HTML 图与 PDF 画布从 1000 改为 500 像素宽，高度仍为 540。逐项�
 
 ## 下采样图内添加数值（2026-10-10）
 
-上方面板内标记样本名、全量（ratio = 1）Saturation 和 Non-singleton molecule fraction 百分比，保留两位小数。100-1-N1 分别为 1.82% 和 1.80%。原来的两个面板、四条曲线和全部数据不变；5 项相关测试通过，浏览器确认数字完整显示且字体为 Arial。详见 [验收记录](archive/testing/downsample-numeric-labels-20261010-202408/summary.json) 与 [PDF 预览](archive/testing/downsample-numeric-labels-20261010-202408/100-1-N1.downsample.pdf)。
+上方面板内标记样本名、全量（ratio = 1）Saturation 和 Non-singleton molecule fraction 百分比，保留两位小数。sample-A 分别为 1.82% 和 1.80%。原来的两个面板、四条曲线和全部数据不变；5 项相关测试通过，浏览器确认数字完整显示且字体为 Arial。详见 [验收记录](archive/testing/downsample-numeric-labels-20261010-202408/summary.json)，同期 PDF 预览保存在相应的归档目录中。
 
 ## 下采样页面保留原来的双图（2026-10-10）
 
-根据最终要求，恢复原图上方 Saturation / Non-singleton molecule fraction 和下方 UMI Types / UMI detected once 两个面板。四条曲线、配色、坐标轴范围、面板位置及高度均与原图一致，只删除图外标题和小字说明，图内加样本名，统一 Arial。5 项相关测试与浏览器检查通过，四样本曲线数据与原图逐项一致，批次工作簿全部单元格不变。详见 [验收记录](archive/testing/two-panel-downsample-figure-20261010-201817/summary.json) 和 [PDF 预览](archive/testing/two-panel-downsample-figure-20261010-201817/100-1-N1.downsample.pdf)。
+根据最终要求，恢复原图上方 Saturation / Non-singleton molecule fraction 和下方 UMI Types / UMI detected once 两个面板。四条曲线、配色、坐标轴范围、面板位置及高度均与原图一致，只删除图外标题和小字说明，图内加样本名，统一 Arial。5 项相关测试与浏览器检查通过，四样本曲线数据与原图逐项一致，批次工作簿全部单元格不变。详见 [验收记录](archive/testing/two-panel-downsample-figure-20261010-201817/summary.json) 和 [PDF 预览](archive/testing/two-panel-downsample-figure-20261010-201817/sample-A.downsample.pdf)。
 
 ## 先前单图方案（已由双图方案替代，2026-10-10）
 
-下采样 HTML 只展示一张图，图内标记样本名，保留 Saturation 和 Non-singleton molecule fraction 两条曲线。去掉页面标题与小字说明，统一 Arial，纵轴按数据自动缩放。5 项相关测试通过；浏览器验证实际字体为 Arial、两条曲线与图例完整，并生成 [PDF 预览](archive/testing/single-downsample-figure-20261010-200716/100-1-N1.downsample.pdf)。四样本仅更新下采样和报告，16 个上游清单、全部数值及批次工作簿单元格不变，详见 [验收记录](archive/testing/single-downsample-figure-20261010-200716/summary.json)。
+下采样 HTML 只展示一张图，图内标记样本名，保留 Saturation 和 Non-singleton molecule fraction 两条曲线。去掉页面标题与小字说明，统一 Arial，纵轴按数据自动缩放。5 项相关测试通过；浏览器验证实际字体为 Arial、两条曲线与图例完整，并生成 PDF 预览。四样本仅更新下采样和报告，16 个上游清单、全部数值及批次工作簿单元格不变，详见 [验收记录](archive/testing/single-downsample-figure-20261010-200716/summary.json)。
 
 ## 下采样指标去重（2026-10-10）
 
@@ -52,12 +52,14 @@ HTML 图与 PDF 画布从 1000 改为 500 像素宽，高度仍为 540。逐项�
 
 该次快照将 `pi_seq_dev` 输出更新为默认 Snappy 的 2.0.0：200,000 对 reads、24 个阶段全部重算，完整 CLI 耗时 265.03 秒（包含 prefix quick-test）。有效 reads、分子明细、PI 过滤、矩阵、PI QC 和降采样指标与上一轮 2.0.0 逐项一致；完成状态、计数和 selected 引用核对通过。7 个 Excel、13 个 HTML 实际打开通过，预览只保存 Arial PDF。
 
+下表使用与 [PI-seq 开发数据说明](pi_seq_dev.md) 一致的样本代号。
+
 | 样本 | 有效 reads | 去重分子 | PI 过滤后分子 |
 | --- | ---: | ---: | ---: |
-| 100-1-N1 | 47,281 | 46,423 | 46,413 |
-| 100-2-SLE1 | 47,231 | 46,198 | 46,184 |
-| 100-3-SLE2 | 47,604 | 46,430 | 46,422 |
-| 100-5-N2 | 47,425 | 46,454 | 46,450 |
+| sample-A | 47,281 | 46,423 | 46,413 |
+| sample-B | 47,231 | 46,198 | 46,184 |
+| sample-C | 47,604 | 46,430 | 46,422 |
+| sample-D | 47,425 | 46,454 | 46,450 |
 
 - 当前结果：[02_output](../tests/fixtures/pi_seq_dev/02_output)，[latest_run.json](../tests/fixtures/pi_seq_dev/02_output/latest_run.json)。
 - 当前批次报告：[HTML](../tests/fixtures/pi_seq_dev/02_output/00_report/TagForge_batch_report.html)、[Excel](../tests/fixtures/pi_seq_dev/02_output/00_report/TagForge_batch_report.xlsx)（已合并汇总表）。
